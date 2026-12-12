@@ -950,6 +950,16 @@ class TestAmbiente(Base):
         self.assertNotIn("encoder", texto.split(";")[0])
         self.assertIn("codificador escolhido sem suporte", texto)
 
+    def test_metadados_da_compilacao(self) -> None:
+        """O instalador usa a versao do programa e um sufixo de compilacao."""
+        import build_windows
+
+        self.assertEqual(build_windows._versao(), app.APP_VERSION)
+        identificador = build_windows._build_id()
+        self.assertTrue(
+            identificador == "" or identificador.startswith("-"), identificador
+        )
+
     def test_verificacao_nao_bloqueia(self) -> None:
         original = app.check_environment
 

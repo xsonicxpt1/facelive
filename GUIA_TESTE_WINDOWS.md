@@ -142,20 +142,19 @@ continuam iguais.
 Testa webcam, microfone, F10 e F11 sem publicar nada. Não precisa de
 Stream Key nem de ligação ao Facebook.
 
-1. Na aba "Transmissão", em "Destino", escolha "Ficheiro local (teste)".
-2. No campo ao lado, indique onde gravar. Escreva o caminho ou use o botão
-   📁. O nome por omissão é `teste_stream.mkv`, na pasta do script. As
-   extensões `.mp4`, `.mkv` e `.flv` funcionam.
+1. Na aba "Transmissão", no campo "Ficheiro de gravação", indique onde
+   gravar. Escreva o caminho ou use o botão 📁. O nome por omissão é
+   `teste_stream.mkv`, na pasta do script. As extensões `.mp4`, `.mkv` e
+   `.flv` funcionam.
 
    **Porquê `.mkv`:** o índice do MKV fica espalhado pelo ficheiro. Se o
    programa for fechado à força (Gestor de tarefas, falha de energia), o que
    já foi gravado continua a abrir. Um MP4 normal guarda o índice só no fim
    e perde tudo. Se escolher `.mp4`, o programa grava-o em fragmentos para
    sobreviver ao mesmo caso.
-3. Os botões passam a "▶ Iniciar Gravação" e "■ Parar Gravação".
-4. Clique em "▶ Iniciar Gravação". Se o ficheiro já existir, aparece uma
-   caixa de aviso antes de o substituir. Clique em "Não" e escolha outro
-   nome se quiser guardar a gravação antiga.
+2. Clique em "● Gravar". Se o ficheiro já existir, aparece uma caixa de
+   aviso antes de o substituir. Clique em "Não" e escolha outro nome se
+   quiser guardar a gravação antiga.
 
 **Esperado na consola:**
 
@@ -166,14 +165,14 @@ Stream Key nem de ligação ao Facebook.
 
 O topo muda para "● A GRAVAR" e o relógio começa a contar.
 
-5. Confirme a webcam: aparece uma caixa pequena no canto escolhido, com a
+3. Confirme a webcam: aparece uma caixa pequena no canto escolhido, com a
    sua imagem.
-6. Fale ao microfone e carregue em **F10**. **Esperado:** o indicador fica
+4. Fale ao microfone e carregue em **F10**. **Esperado:** o indicador fica
    "● MUTADO" e a consola escreve `[MIC] Audio enviado MUDO (FFmpeg).`
    Carregue outra vez em F10 para voltar a voz.
-7. Carregue em **F11**. **Esperado:** a caixa de teste aparece no vídeo e o
+5. Carregue em **F11**. **Esperado:** a caixa de teste aparece no vídeo e o
    som toca (se escolheu um ficheiro de som).
-8. Clique em "■ Parar Gravação".
+6. Clique em "■ Parar Gravação".
 
 **Esperado na consola, ao parar:**
 
@@ -307,8 +306,8 @@ processo termina e o microfone do Windows fica ativo outra vez.
 
 ## 9. Atalhos
 
-- **F9** com a live parada inicia (ou inicia a gravação no modo ficheiro);
-  outra vez, pára.
+- **F9** com a live parada inicia a live; outra vez, pára. A gravação usa o
+  botão "● Gravar", não o F9.
 - **F11** dispara o alerta de teste em qualquer momento.
 - **F10** funciona com ou sem live (sem live, só silencia o Windows).
 

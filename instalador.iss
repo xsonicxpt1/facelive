@@ -4,7 +4,13 @@
 ; gravar config.json, fblive.log e alerta_atual.txt ao lado do .exe.
 
 #define AppName "FB Live Streamer"
-#define AppVersion "1.0.0"
+; O build_windows.py passa a versao e o sufixo da compilacao (/D).
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+#ifndef AppBuild
+  #define AppBuild ""
+#endif
 #define AppExe "FB Live Streamer.exe"
 
 [Setup]
@@ -17,7 +23,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=installer
-OutputBaseFilename=Instalador_FB_Live_Streamer_{#AppVersion}
+OutputBaseFilename=Instalador_FB_Live_Streamer_{#AppVersion}{#AppBuild}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

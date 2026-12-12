@@ -23,6 +23,16 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
+      - name: Metadados da compilacao
+        id: meta
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse --short HEAD).Trim()
+          $linha = Select-String -Path facebook_live_streamer.py -Pattern '^APP_VERSION = "([^"]+)"'
+          $ver = if ($linha) { $linha.Matches.Groups[1].Value } else { "0.0.0" }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
       - name: Inno Setup 6
         # Se falhar, o .exe continua a ser gerado; o instalador e que nao.
         continue-on-error: true
@@ -46,13 +56,13 @@ jobs:
       - name: Guardar o .exe
         uses: actions/upload-artifact@v4
         with:
-          name: FB-Live-Streamer-EXE
+          name: FB-Live-Streamer-EXE-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha }}
           path: dist/FB Live Streamer.exe
           if-no-files-found: error
 
       - name: Guardar o instalador
         uses: actions/upload-artifact@v4
         with:
-          name: FB-Live-Streamer-Instalador
+          name: FB-Live-Streamer-Instalador-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha }}
           path: installer/*.exe
           if-no-files-found: warn

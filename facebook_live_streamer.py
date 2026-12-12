@@ -74,7 +74,7 @@
 
  MODO DE TESTE (GRAVAR PARA FICHEIRO, SEM FACEBOOK)
  -----------------------------------------------------------------------------
- Na aba Transmissao, em "Destino", escolha "Ficheiro local (teste)".
+ Na aba Transmissao, clique em "Gravar".
  O programa grava para o ficheiro indicado, com webcam, microfone e alertas,
  sem Stream Key e sem ligar ao Facebook. Use "Parar" para fechar o ficheiro.
 
@@ -200,9 +200,6 @@ CPU_ENCODER = "CPU (libx264)"
 
 # Posicoes possiveis da webcam sobre o video do jogo.
 # As expressoes usam W/H (video principal) e w/h (webcam).
-# Destino do video: Facebook Live ou ficheiro local (teste sem live).
-OUTPUT_LIVE = "Facebook Live (RTMPS)"
-OUTPUT_FILE = "Ficheiro local (teste)"
 FILE_FORMATS: Dict[str, str] = {
     ".mp4": "mp4",
     ".m4v": "mp4",
@@ -2641,17 +2638,10 @@ class FacebookLiveApp(ctk.CTk):
             command=self._refresh_devices_async,
         ).grid(row=13, column=0, sticky="ew", pady=(14, 4))
 
-        # ---------------- destino: live ou ficheiro local (teste) ------------
-        ctk.CTkLabel(left, text="Destino", font=ctk.CTkFont(size=14, weight="bold")).grid(
+        # ---------------- ficheiro para o botao Gravar (teste) ---------------
+        ctk.CTkLabel(left, text="Ficheiro de gravação", font=ctk.CTkFont(size=14, weight="bold")).grid(
             row=14, column=0, sticky="w", pady=(18, 2)
         )
-        self.combo_output = ctk.CTkOptionMenu(
-            left,
-            values=[OUTPUT_LIVE, OUTPUT_FILE],
-            dynamic_resizing=False,
-            command=self._on_output_mode_change,
-        )
-        self.combo_output.grid(row=15, column=0, sticky="ew")
 
         out_row = ctk.CTkFrame(left, fg_color="transparent")
         out_row.grid(row=16, column=0, sticky="ew", pady=(8, 4))
@@ -2668,8 +2658,8 @@ class FacebookLiveApp(ctk.CTk):
         ctk.CTkLabel(
             left,
             text=(
-                "No modo ficheiro nao e precisa Stream Key nem ligacao ao Facebook. "
-                "Serve para testar webcam, microfone e alertas (F11)."
+                "O botão '● Gravar' não precisa de Stream Key nem ligação ao "
+                "Facebook. Serve para testar webcam, microfone e alertas (F11)."
             ),
             font=ctk.CTkFont(size=11),
             text_color="#9a9aa5",
@@ -2758,17 +2748,31 @@ class FacebookLiveApp(ctk.CTk):
         )
         self.btn_start.grid(row=0, column=0, sticky="ew", padx=(0, 6))
 
-        self.btn_stop = ctk.CTkButton(
+        # Gravar para ficheiro e uma acao separada da live.
+        self.btn_record = ctk.CTkButton(
             buttons,
-            text="■  Parar Live",
+            text="●  Gravar",
             height=56,
             font=ctk.CTkFont(size=17, weight="bold"),
+            fg_color="#2f6fed",
+            hover_color="#3a7bf0",
+            command=self._start_record_clicked,
+        )
+        self.btn_record.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+        self.btn_stop = ctk.CTkButton(
+            buttons,
+            text="■  Parar",
+            height=44,
+            font=ctk.CTkFont(size=15, weight="bold"),
             fg_color="#b02a2a",
             hover_color="#c73333",
             state="disabled",
             command=self._stop_live_clicked,
         )
-        self.btn_stop.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        self.btn_stop.grid(
+            row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0)
+        )
 
         # ---------------- microfone ------------------------------------------
         mic_box = ctk.CTkFrame(right, fg_color="#15151b", corner_radius=12)
@@ -2996,7 +3000,6 @@ class FacebookLiveApp(ctk.CTk):
             if cfg.get("webcam_position") in WEBCAM_POSITIONS
             else DEFAULT_POSITION
         )
-        self.combo_output.set(OUTPUT_FILE if str(cfg.get("output_mode")) == "file" else OUTPUT_LIVE)
         self.entry_output_file.delete(0, "end")
         self.entry_output_file.insert(0, str(cfg.get("output_file") or ""))
 
@@ -3030,7 +3033,6 @@ class FacebookLiveApp(ctk.CTk):
         self.config["resolution"] = self.combo_resolution.get()
         self.config["encoder"] = self.combo_encoder.get()
         self.config["webcam_position"] = self.combo_position.get()
-        self.config["output_mode"] = "file" if self.combo_output.get() == OUTPUT_FILE else "live"
         self.config["output_file"] = self.entry_output_file.get().strip()
 
         self.config["webcam_enabled"] = bool(self.switch_webcam.get())
@@ -3163,10 +3165,6 @@ class FacebookLiveApp(ctk.CTk):
         elif cam_values:
             self.combo_webcam.set(cam_values[1] if len(cam_values) > 1 else "(nenhuma)")
 
-    def _file_mode(self) -> bool:
-        """True quando o destino e um ficheiro local (teste)."""
-        return self.combo_output.get() == OUTPUT_FILE
-
     def _encoder_in_use(self) -> str:
         """Codificador que esta mesmo a ser usado (CPU se houve troca)."""
         if self.engine.encoder_failed:
@@ -3176,9 +3174,12 @@ class FacebookLiveApp(ctk.CTk):
     def _update_live_buttons(self) -> None:
         """Textos dos botoes e destino mudam com o modo (live ou gravacao)."""
         running = self.engine.is_running
-        file_mode = self._file_mode()
         self.btn_start.configure(
-            text="▶  Iniciar Gravação" if file_mode else "▶  Iniciar Live",
+            text="▶  Iniciar Live",
+            state="disabled" if running or self._selftest_running else "normal",
+        )
+        self.btn_record.configure(
+            text="●  Gravar",
             state="disabled" if running or self._selftest_running else "normal",
         )
         self.btn_selftest.configure(
@@ -3188,18 +3189,17 @@ class FacebookLiveApp(ctk.CTk):
             state="disabled" if running or self._selftest_running else "normal"
         )
         self.btn_stop.configure(
-            text="■  Parar Gravação" if file_mode else "■  Parar Live",
+            text=(
+                "■  Parar Gravação" if self._recording_to_file else "■  Parar Live"
+            )
+            if running
+            else "■  Parar",
             state="normal" if running else "disabled",
         )
-        # O destino nao pode mudar a meio: o FFmpeg ja tem a saida definida.
+        # O ficheiro nao pode mudar a meio: o FFmpeg ja tem a saida definida.
         dest_state = "disabled" if running else "normal"
-        self.combo_output.configure(state=dest_state)
         self.entry_output_file.configure(state=dest_state)
         self.btn_output_pick.configure(state=dest_state)
-
-    def _on_output_mode_change(self, _value: str = "") -> None:
-        self._sync_config_from_widgets()
-        self._update_live_buttons()
 
     def _pick_output_file(self) -> None:
         current = str(self.entry_output_file.get() or "teste_stream.mkv")
@@ -3370,10 +3370,16 @@ class FacebookLiveApp(ctk.CTk):
     # LIVE: iniciar / parar
     # =====================================================================
     def _start_live_clicked(self) -> None:
+        self._start_mode(False)
+
+    def _start_record_clicked(self) -> None:
+        self._start_mode(True)
+
+    def _start_mode(self, file_mode: bool) -> None:
+        """Inicia a live (file_mode=False) ou grava (file_mode=True)."""
         if self._live_button_busy or self.engine.is_running or self._selftest_running:
             return
         self._sync_config_from_widgets()
-        file_mode = self._file_mode()
         if file_mode:
             if not self.config["output_file"]:
                 messagebox.showerror(APP_NAME, "Escolha o ficheiro onde gravar.")
@@ -3385,9 +3391,16 @@ class FacebookLiveApp(ctk.CTk):
             messagebox.showerror(APP_NAME, "Preencha a Stream Key do Facebook.")
             return
 
+        # O motor decide live/ficheiro por este campo.
+        self.config["output_mode"] = "file" if file_mode else "live"
         self._live_button_busy = True
         self._recording_to_file = file_mode
-        self.btn_start.configure(state="disabled", text="A iniciar...")
+        self.btn_start.configure(
+            state="disabled", text="A iniciar..." if not file_mode else "▶  Iniciar Live"
+        )
+        self.btn_record.configure(
+            state="disabled", text="A iniciar..." if file_mode else "●  Gravar"
+        )
         if self._webcam_check_needed():
             self.footer("A verificar a webcam antes de iniciar...")
         else:
@@ -3505,7 +3518,7 @@ class FacebookLiveApp(ctk.CTk):
         """Atualiza botoes/indicadores quando o estado do motor muda."""
         self._live_button_busy = False
         # A gravar: vale o modo fixado no arranque, nao o que esta no combo.
-        file_mode = self._recording_to_file if running else self._file_mode()
+        file_mode = self._recording_to_file
         if running:
             # A live/gravacao nao pode ser interrompida pela suspensao do PC.
             self.sleep_blocker.acquire()

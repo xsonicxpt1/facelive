@@ -25,15 +25,19 @@ O script instala as dependências, o PyInstaller e cria:
 
 ```
 dist\FB Live Streamer.exe
-installer\Instalador_FB_Live_Streamer_1.0.0.exe
+installer\Instalador_FB_Live_Streamer_1.0.0-<sha>.exe
 ```
+
+O sufixo é o SHA curto do commit (ou a data e hora, fora do Git). Se houver
+alterações por commitar, aparece `-dirty`. O mesmo sufixo vai no nome do
+artefacto do GitHub.
 
 O instalador só é criado se o Inno Setup 6 estiver instalado. Sem ele, o
 `.exe` funciona na mesma.
 
 ## 3. Instalar
 
-1. Abra `Instalador_FB_Live_Streamer_1.0.0.exe`.
+1. Abra `Instalador_FB_Live_Streamer_1.0.0-<sha>.exe`.
 2. Windows pode mostrar "O Windows protegeu o seu PC" porque o ficheiro não
    tem assinatura digital. Clique em **Mais informações** > **Executar mesmo
    assim**.

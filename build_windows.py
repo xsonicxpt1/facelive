@@ -6,20 +6,57 @@ Correr na pasta do projeto, num Windows 10/11 com Python 3.10+:
 
 Resultado:
     dist\\FB Live Streamer.exe
-    installer\\Instalador_FB_Live_Streamer_1.0.0.exe   (se houver Inno Setup 6)
+    installer\\Instalador_FB_Live_Streamer_1.0.0-<sha>.exe   (com Inno Setup 6)
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(RAIZ, "dist")
 EXE = os.path.join(DIST, "FB Live Streamer.exe")
 ISCC_PADRAO = r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+
+
+def _versao() -> str:
+    """Le APP_VERSION do programa, para nao haver duas versoes diferentes."""
+    try:
+        with open(
+            os.path.join(RAIZ, "facebook_live_streamer.py"), encoding="utf-8"
+        ) as fh:
+            encontrado = re.search(r'^APP_VERSION = "([^"]+)"', fh.read(), re.M)
+        return encontrado.group(1) if encontrado else "0.0.0"
+    except Exception:
+        return "0.0.0"
+
+
+def _build_id() -> str:
+    """Sufixo curto: -<sha do git>, ou -<data-hora> fora de um repositorio."""
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=RAIZ, text=True
+        ).strip()
+    except Exception:
+        sha = ""
+    if not sha:
+        return "-" + time.strftime("%Y%m%d-%H%M")
+    try:
+        sujo = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain", "--untracked-files=no"],
+                cwd=RAIZ,
+                text=True,
+            ).strip()
+        )
+    except Exception:
+        sujo = False
+    return f"-{sha}{'-dirty' if sujo else ''}"
 
 
 def correr(comando: list[str]) -> None:
@@ -78,7 +115,14 @@ def main() -> int:
 
     iscc = shutil.which("ISCC") or ISCC_PADRAO
     if iscc and os.path.isfile(iscc):
-        correr([iscc, os.path.join(RAIZ, "instalador.iss")])
+        correr(
+            [
+                iscc,
+                f"/DAppVersion={_versao()}",
+                f"/DAppBuild={_build_id()}",
+                os.path.join(RAIZ, "instalador.iss"),
+            ]
+        )
     else:
         print(
             "Inno Setup 6 nao encontrado. O .exe esta pronto em "
