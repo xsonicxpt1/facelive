@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - facebook_live_streamer.py
+      - fblive.ico
       - fblive.spec
       - build_windows.py
       - instalador.iss

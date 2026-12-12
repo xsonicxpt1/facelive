@@ -2454,6 +2454,14 @@ class FacebookLiveApp(ctk.CTk):
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         self.title(f"{APP_NAME} v{APP_VERSION}")
+        # O mesmo icone do .exe e do instalador, na barra de titulo.
+        base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        icone = os.path.join(base, "fblive.ico")
+        if os.path.isfile(icone):
+            try:
+                self.iconbitmap(icone)
+            except Exception:
+                pass
         self.geometry("1080x780")
         self.minsize(980, 700)
         self.configure(fg_color="#101014")

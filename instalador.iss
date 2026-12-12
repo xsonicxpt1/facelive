@@ -27,6 +27,7 @@ OutputBaseFilename=Instalador_FB_Live_Streamer_{#AppVersion}{#AppBuild}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=fblive.ico
 UninstallDisplayIcon={app}\{#AppExe}
 CloseApplications=yes
 

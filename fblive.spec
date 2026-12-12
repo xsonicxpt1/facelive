@@ -5,12 +5,17 @@ Normalmente e o build_windows.py que corre isto. A mao, no Windows:
     py -m PyInstaller --noconfirm --clean fblive.spec
 """
 
+import os
+
 from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+# Icone do .exe, do instalador e da janela.
+ICONE = os.path.join(SPECPATH, "fblive.ico")
 
 # customtkinter precisa dos temas e fontes dentro do executavel.
 ctk_datas, ctk_binarios, ctk_ocultos = collect_all("customtkinter")
 
-datas = ctk_datas
+datas = ctk_datas + [(ICONE, ".")]
 binaries = ctk_binarios
 hiddenimports = (
     ctk_ocultos
@@ -42,6 +47,7 @@ exe = EXE(
     a.datas,
     [],
     name="FB Live Streamer",
+    icon=ICONE,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
