@@ -10,6 +10,7 @@ on:
       - build_windows.py
       - instalador.iss
       - requirements.txt
+      - testes.py
       - ffmpeg.exe
       - .github/workflows/build-windows.yml
   workflow_dispatch:

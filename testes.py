@@ -258,7 +258,17 @@ class TestFicheiro(Base):
                 base + extra + [destino], stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-            time.sleep(2.5)
+            # Espera por dados visiveis antes de matar. No Windows o arranque
+            # pode demorar e sem isto matavamos o FFmpeg antes de ele criar o
+            # ficheiro, o que nao testa o fecho forcado.
+            limite = time.time() + 15
+            while time.time() < limite:
+                if os.path.exists(destino) and os.path.getsize(destino) > 100_000:
+                    break
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.2)
+            time.sleep(1.5)  # deixa fechar pelo menos um fragmento de 1 s
             proc.kill()
             proc.wait()
             return destino
@@ -270,8 +280,8 @@ class TestFicheiro(Base):
         matroska = mata("morto.mkv", ["-f", "matroska"])
 
         self.assertFalse(_rgb(simples), "MP4 normal devia perder o indice")
-        self.assertTrue(_rgb(fragmentado), "MP4 fragmentado devia abrir")
-        self.assertTrue(_rgb(matroska), "MKV devia abrir")
+        self.assertTrue(_rgb(fragmentado), "MP4 fragmentado devia abrir (%d bytes)" % os.path.getsize(fragmentado))
+        self.assertTrue(_rgb(matroska), "MKV devia abrir (%d bytes)" % os.path.getsize(matroska))
 
     def test_fechar_durante_o_arranque(self) -> None:
         destino = self.caminho("nao_deve_existir.mp4")
@@ -548,9 +558,10 @@ class TestCodificador(Base):
         tinha = hasattr(sys, "frozen")
         antigo_exe = sys.executable
         try:
+            pasta = os.path.join(self.tmp, "fblive")
             sys.frozen = True
-            sys.executable = os.path.join(os.sep, "opt", "fblive", "FB Live Streamer")
-            self.assertEqual(app._program_dir(), os.path.join(os.sep, "opt", "fblive"))
+            sys.executable = os.path.join(pasta, "FB Live Streamer")
+            self.assertEqual(app._program_dir(), pasta)
         finally:
             if not tinha:
                 del sys.frozen
