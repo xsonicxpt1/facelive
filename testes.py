@@ -25,6 +25,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -187,12 +188,309 @@ class TestComando(Base):
         self.assertNotIn("audio=", texto)
         self.assertNotIn("-c:a", cmd)
 
+    def test_mixer_com_dois_canais(self) -> None:
+        cfg = self.cfg(
+            mic_device="MIC", desktop_device="JOGO",
+            mic_volume=0.5, game_volume=1.25,
+        )
+        cmd = app.build_ffmpeg_command(
+            cfg, "alerta.txt", "fonte.ttf", "ffmpeg", False, 5611,
+            desktop_zmq_port=5612,
+        )
+        filtro = cmd[cmd.index("-filter_complex") + 1]
+        self.assertIn("volume@mic=volume=0.500", filtro)
+        self.assertIn("volume@jogo=volume=1.250", filtro)
+        self.assertIn(":5611", filtro)
+        self.assertIn(":5612", filtro)
+
+        sem = app.build_ffmpeg_command(cfg, "alerta.txt", "fonte.ttf", "ffmpeg", False)
+        filtro2 = sem[sem.index("-filter_complex") + 1]
+        self.assertIn("volume@mic=volume=0.500", filtro2)
+        self.assertIn("volume@jogo=volume=1.250", filtro2)
+        self.assertNotIn("azmq", filtro2)
+
+    def test_modo_live_tem_estatisticas(self) -> None:
+        cmd = app.build_ffmpeg_command(
+            self.cfg(), "alerta.txt", "fonte.ttf", "ffmpeg", False
+        )
+        self.assertIn("-progress", cmd)
+        self.assertEqual(cmd[cmd.index("-progress") + 1], "pipe:1")
+        prev = app.build_ffmpeg_command(
+            self.cfg(), "alerta.txt", "fonte.ttf", "ffmpeg", False, preview=True
+        )
+        self.assertNotIn("-progress", prev)
+
     def test_separa_frames_jpeg(self) -> None:
         um = b"\xff\xd8AAA\xff\xd9"
         dois = b"\xff\xd8BBB\xff\xd9"
         frames, resto = app.extract_jpeg_frames(um + dois + b"\xff\xd8CCC")
         self.assertEqual(frames, [um, dois])
         self.assertEqual(resto, b"\xff\xd8CCC")
+
+
+class _SockFalso:
+    """Socket ZMQ falso, so para ver os comandos enviados."""
+
+    def __init__(self) -> None:
+        self.enviado: List[str] = []
+        self.resposta = "0 Success"
+
+    def send_string(self, texto: str) -> None:
+        self.enviado.append(texto)
+
+    def recv_string(self) -> str:
+        return self.resposta
+
+    def close(self, linger: int = 0) -> None:
+        pass
+
+
+class TestMixer(unittest.TestCase):
+    """Volumes separados e mute sem perder o volume escolhido."""
+
+    def test_volume_separado_por_canal(self) -> None:
+        motor = app.StreamEngine(lambda: {}, lambda *a, **k: None)
+        motor.is_running = True
+        mic, jogo = _SockFalso(), _SockFalso()
+        motor._zmq_sock, motor._desk_sock = mic, jogo
+
+        self.assertTrue(motor.set_gain("mic", 0.5))
+        self.assertEqual(mic.enviado[-1], "volume@mic volume 0.500")
+        self.assertEqual(jogo.enviado, [])
+
+        self.assertTrue(motor.set_gain("jogo", 1.25))
+        self.assertEqual(jogo.enviado[-1], "volume@jogo volume 1.250")
+
+        self.assertTrue(motor.set_gain("mic", 5.0))
+        self.assertEqual(motor.mic_gain, app.MAX_GAIN)
+        self.assertEqual(mic.enviado[-1], f"volume@mic volume {app.MAX_GAIN:.3f}")
+        self.assertFalse(motor.set_gain("outro", 1.0))
+
+    def test_mute_mantem_o_volume(self) -> None:
+        motor = app.StreamEngine(lambda: {}, lambda *a, **k: None)
+        motor.is_running = True
+        mic = _SockFalso()
+        motor._zmq_sock = mic
+
+        self.assertTrue(motor.set_gain("mic", 0.4))
+        self.assertTrue(motor.set_stream_mute(True))
+        self.assertEqual(mic.enviado[-1], "volume@mic volume 0.000")
+        self.assertTrue(motor.set_stream_mute(False))
+        self.assertEqual(mic.enviado[-1], "volume@mic volume 0.400")
+
+    def test_erro_do_ffmpeg_devolve_false(self) -> None:
+        motor = app.StreamEngine(lambda: {}, lambda *a, **k: None)
+        motor.is_running = True
+        mic = _SockFalso()
+        mic.resposta = "38 Function not implemented"
+        motor._zmq_sock = mic
+        self.assertFalse(motor.set_gain("mic", 0.5))
+
+    def test_audio_gain_limita_os_valores(self) -> None:
+        self.assertEqual(app.audio_gain({}, "mic_volume"), 1.0)
+        self.assertEqual(app.audio_gain({"mic_volume": "x"}, "mic_volume"), 1.0)
+        self.assertEqual(app.audio_gain({"mic_volume": -2}, "mic_volume"), 0.0)
+        self.assertEqual(app.audio_gain({"mic_volume": 9}, "mic_volume"), app.MAX_GAIN)
+
+
+class TestEstatisticas(unittest.TestCase):
+    """Leitura do relatorio -progress do FFmpeg (painel do OBS)."""
+
+    def test_le_fps_bitrate_velocidade_e_quedas(self) -> None:
+        motor = app.StreamEngine(lambda: {}, lambda *a, **k: None)
+        for linha in (
+            "fps=30.00",
+            "bitrate=3500.0kbits/s",
+            "speed=1.01x",
+            "drop_frames=0",
+        ):
+            self.assertTrue(motor._parse_progress(linha), linha)
+        self.assertTrue(motor._parse_progress("progress=continue"))
+        stats = motor.stream_stats()
+        self.assertEqual(stats["fps"], "30.00")
+        self.assertEqual(stats["bitrate"], "3500.0kbits/s")
+        self.assertEqual(stats["drop_frames"], "0")
+        self.assertGreater(motor.stats_updated, 0.0)
+        self.assertFalse(motor._parse_progress("[FFMPEG] erro normal"))
+        self.assertFalse(motor._parse_progress("frame= 12 com espaco"))
+
+    def test_estatisticas_sem_quedas_falsas(self) -> None:
+        base = {"fps": "30.00", "bitrate": "3500.0kbits/s", "speed": "1.00x"}
+        texto, alerta = app.format_stream_stats({**base, "drop_frames": "0"})
+        self.assertIn("30 fps", texto)
+        self.assertIn("3500 kbps", texto)
+        self.assertNotIn("descartados", texto)
+        self.assertNotIn("quedas", texto)
+        self.assertFalse(alerta)
+
+        texto, alerta = app.format_stream_stats({**base, "drop_frames": "N/A"})
+        self.assertNotIn("descartados", texto)
+        self.assertFalse(alerta)
+
+        texto, alerta = app.format_stream_stats({**base, "drop_frames": "7"})
+        self.assertIn("7 frames descartados", texto)
+        self.assertTrue(alerta)
+
+        texto, alerta = app.format_stream_stats(
+            {"fps": "0.00", "speed": "0.90x", "drop_frames": "N/A"}
+        )
+        self.assertIn("0.90x", texto)
+        self.assertNotIn("fps", texto)
+        self.assertTrue(alerta)
+
+
+class TestNiveisAudio(unittest.TestCase):
+    """Escala das barras e deteção de silêncio durante a live."""
+
+    def test_escala_em_db(self) -> None:
+        self.assertEqual(app.audio_level_percent(None), 0.0)
+        self.assertAlmostEqual(app.audio_level_percent(1.0), 1.0)
+        self.assertLess(app.audio_level_percent(0.001), 0.01)
+        self.assertGreater(
+            app.audio_level_percent(0.1), app.audio_level_percent(0.01)
+        )
+        self.assertEqual(app.audio_level_db(0.0), app.LEVEL_DB_FLOOR)
+        self.assertIsNone(app.audio_level_db(None))
+
+    def test_silencio_so_depois_de_haver_som(self) -> None:
+        vigia = app.SilenceWatcher(10.0)
+        self.assertFalse(vigia.update(0.0, 0.0))
+        self.assertFalse(vigia.update(0.0, 100.0))
+        self.assertFalse(vigia.silencioso)
+        self.assertFalse(vigia.update(0.5, 101.0))
+        self.assertFalse(vigia.update(0.0, 102.0))
+        self.assertFalse(vigia.update(0.0, 111.0))
+        self.assertTrue(vigia.update(0.0, 112.0))
+        self.assertTrue(vigia.silencioso)
+        self.assertFalse(vigia.update(0.0, 120.0))
+        self.assertFalse(vigia.update(0.5, 121.0))
+        self.assertFalse(vigia.silencioso)
+        self.assertFalse(vigia.update(0.0, 122.0))
+        self.assertTrue(vigia.update(0.0, 133.0))
+
+    def test_sem_leitura_nao_avisa(self) -> None:
+        vigia = app.SilenceWatcher(1.0)
+        self.assertFalse(vigia.update(None, 0.0))
+        vigia.update(0.5, 1.0)
+        self.assertFalse(vigia.update(None, 2.0))
+        self.assertFalse(vigia.silencioso)
+
+
+class TestReconexao(Base):
+    """Reconexao automatica quando a ligacao da live cai."""
+
+    def _motor(self, estados: List[Any], crashes: List[int]) -> Any:
+        return app.StreamEngine(
+            lambda: self.cfg(),
+            lambda *a, **k: None,
+            lambda: crashes.append(1),
+            None,
+            lambda *a: estados.append(a),
+        )
+
+    def test_volta_a_ligar_na_segunda_tentativa(self) -> None:
+        estados: List[Any] = []
+        crashes: List[int] = []
+        motor = self._motor(estados, crashes)
+        original = app.RECONNECT_DELAYS
+        app.RECONNECT_DELAYS = (0.01, 0.01, 0.01)
+        tentativas: List[bool] = []
+
+        def falso_start(reconnect: bool = False) -> bool:
+            tentativas.append(reconnect)
+            if len(tentativas) < 2:
+                return False
+            motor.is_running = True
+            motor.started_at = time.time()
+            return True
+
+        motor.start = falso_start  # type: ignore[method-assign]
+        try:
+            motor._reconnect_loop(1, 123.0)
+        finally:
+            app.RECONNECT_DELAYS = original
+        self.assertEqual(tentativas, [True, True])
+        self.assertEqual(estados[-1][0], "ok")
+        self.assertFalse(crashes)
+        self.assertEqual(motor.started_at, 123.0)
+        self.assertFalse(motor.reconnecting)
+
+    def test_desiste_apos_as_tentativas(self) -> None:
+        estados: List[Any] = []
+        crashes: List[int] = []
+        motor = self._motor(estados, crashes)
+        original = app.RECONNECT_DELAYS
+        app.RECONNECT_DELAYS = (0.01, 0.01, 0.01)
+        tentativas: List[int] = []
+
+        def falso_start(reconnect: bool = False) -> bool:
+            tentativas.append(1)
+            return False
+
+        motor.start = falso_start  # type: ignore[method-assign]
+        try:
+            motor._reconnect_loop(1, 0.0)
+        finally:
+            app.RECONNECT_DELAYS = original
+        self.assertEqual(len(tentativas), 3)
+        self.assertEqual(estados[-1][0], "failed")
+        self.assertEqual(len(crashes), 1)
+        self.assertTrue(motor.reconnect_failed)
+        self.assertFalse(motor.reconnecting)
+
+    def test_queda_inesperada_arranca_reconexao(self) -> None:
+        estados: List[Any] = []
+        crashes: List[int] = []
+        motor = self._motor(estados, crashes)
+        original = app.RECONNECT_DELAYS
+        app.RECONNECT_DELAYS = (0.01, 0.01, 0.01)
+        tentativas: List[bool] = []
+
+        def falso_start(reconnect: bool = False) -> bool:
+            tentativas.append(reconnect)
+            motor.is_running = True
+            return True
+
+        motor.start = falso_start  # type: ignore[method-assign]
+        try:
+            motor.is_running = True
+            motor.started_at = time.time()
+            motor._handle_unexpected_exit(1)
+            limite = time.time() + 3
+            while motor.reconnecting and time.time() < limite:
+                time.sleep(0.01)
+        finally:
+            app.RECONNECT_DELAYS = original
+        self.assertEqual(tentativas, [True])
+        self.assertEqual(estados[-1][0], "ok")
+        self.assertEqual(crashes, [])
+
+    def test_parar_cancela_a_reconexao(self) -> None:
+        estados: List[Any] = []
+        crashes: List[int] = []
+        motor = self._motor(estados, crashes)
+        original = app.RECONNECT_DELAYS
+        app.RECONNECT_DELAYS = (5.0, 5.0, 5.0)
+        tentativas: List[int] = []
+
+        def falso_start(reconnect: bool = False) -> bool:
+            tentativas.append(1)
+            return False
+
+        motor.start = falso_start  # type: ignore[method-assign]
+        try:
+            thread = threading.Thread(target=motor._reconnect_loop, args=(1, 0.0))
+            thread.start()
+            limite = time.time() + 2
+            while not estados and time.time() < limite:
+                time.sleep(0.01)
+            motor.stop()
+            thread.join(timeout=2)
+        finally:
+            app.RECONNECT_DELAYS = original
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(tentativas, [])
+        self.assertEqual(crashes, [])
 
 
 @unittest.skipUnless(FFMPEG, SEM_FFMPEG)

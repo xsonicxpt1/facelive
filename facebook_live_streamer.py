@@ -100,6 +100,7 @@ import importlib.util
 import json
 import logging
 from logging.handlers import RotatingFileHandler
+import math
 import os
 import queue
 import re
@@ -161,6 +162,21 @@ LOG_MAX_BYTES = 1_000_000
 LOG_BACKUPS = 3
 # Duracao da gravacao de teste do botao "Testar tudo".
 SELFTEST_SECONDS = 10
+# Espera (em segundos) antes de cada tentativa de reconexao da live.
+# Depois destas tentativas, a transmissao para e a interface avisa.
+RECONNECT_DELAYS = (2.0, 5.0, 10.0)
+
+# Niveis de audio: barras na janela e aviso de silencio durante a live.
+# O pico vem do Windows (0.0 a 1.0). Abaixo de SILENCE_PEAK conta como
+# silencio; acima de SOUND_PEAK conta como som. No meio, nao muda nada.
+LEVEL_POLL_MS = 300
+LEVEL_SOUND_PEAK = 0.03
+LEVEL_SILENCE_PEAK = 0.01
+LEVEL_SILENCE_SECONDS = 10.0
+LEVEL_SILENCE_GAME_SECONDS = 15.0
+LEVEL_DB_FLOOR = -60.0
+# Volume maximo do mixer (150% = 1.5). Acima disto o audio distorce.
+MAX_GAIN = 1.5
 
 # Teste de upload: 3 MB para a Cloudflare e limites em Mbps.
 UPLOAD_TEST_URL = "https://speed.cloudflare.com/__up"
@@ -226,6 +242,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "stream_key": "",
     "mic_device": "",
     "desktop_device": "",
+    "mic_volume": 1.0,
+    "game_volume": 1.0,
     "webcam_device": "",
     "webcam_enabled": False,
     "webcam_position": DEFAULT_POSITION,
@@ -1026,6 +1044,225 @@ class MicController:
         return self.set_mute(not self.get_mute())
 
 
+def audio_level_db(peak: Optional[float]) -> Optional[float]:
+    """Converte o pico do Windows (0..1) para dB, com um limite de -60 dB."""
+    if peak is None:
+        return None
+    if peak <= 0.0:
+        return LEVEL_DB_FLOOR
+    return max(LEVEL_DB_FLOOR, 20.0 * math.log10(peak))
+
+
+def audio_level_percent(peak: Optional[float]) -> float:
+    """Escala de -60 dB (0%) a 0 dB (100%), para a barra na interface."""
+    db = audio_level_db(peak)
+    if db is None:
+        return 0.0
+    return max(0.0, min(1.0, (db - LEVEL_DB_FLOOR) / -LEVEL_DB_FLOOR))
+
+
+def audio_gain(cfg: Dict[str, Any], chave: str) -> float:
+    """Volume do mixer guardado na config, limitado a 0.0..MAX_GAIN."""
+    try:
+        valor = float(cfg.get(chave, 1.0))
+    except (TypeError, ValueError):
+        return 1.0
+    return max(0.0, min(MAX_GAIN, valor))
+
+
+def format_stream_stats(stats: Dict[str, str]) -> Tuple[str, bool]:
+    """Formata o relatorio do FFmpeg para o topo da janela.
+
+    Devolve (texto, sobrecarga). O numero de frames descartados so aparece
+    quando e maior que zero. O drop_frames conta frames que o FFmpeg deixou
+    sair para manter o ritmo; nao conta pacotes perdidos na internet. Um 0 ou
+    N/A nao prova que a rede esta boa, por isso nao vira um "0 quedas".
+    """
+    partes: List[str] = []
+
+    fps = stats.get("fps", "")
+    if fps and fps not in ("N/A", "0.00"):
+        try:
+            partes.append(f"{float(fps):.0f} fps")
+        except ValueError:
+            pass
+
+    bitrate = stats.get("bitrate", "")
+    achado = re.match(r"([\d.]+)kbits/s", bitrate)
+    if achado:
+        try:
+            partes.append(f"{float(achado.group(1)):.0f} kbps")
+        except ValueError:
+            pass
+
+    velocidade: Optional[float] = None
+    achado = re.match(r"([\d.]+)x", stats.get("speed", ""))
+    if achado:
+        try:
+            velocidade = float(achado.group(1))
+            partes.append(f"{velocidade:.2f}x")
+        except ValueError:
+            pass
+
+    try:
+        descartados = int(stats.get("drop_frames", ""))
+    except (TypeError, ValueError):
+        descartados = 0
+    if descartados > 0:
+        partes.append(f"{descartados} frames descartados")
+
+    sobrecarga = (velocidade is not None and velocidade < 0.95) or descartados > 0
+    return "  ·  ".join(partes), sobrecarga
+
+
+class SilenceWatcher:
+    """Deteta quando uma fonte que ja teve som fica em silencio demais.
+
+    So avisa uma vez por episodio. O valor fica em silencio quando esta abaixo
+    de LEVEL_SILENCE_PEAK; acima de LEVEL_SOUND_PEAK conta como som. Entre os
+    dois, o estado anterior mantem-se, para nao piscar com ruido de fundo.
+    """
+
+    def __init__(self, segundos: float) -> None:
+        self.segundos = segundos
+        self._inicio: Optional[float] = None
+        self._ouviu = False
+        self._avisou = False
+        self.silencioso = False
+
+    def reset(self) -> None:
+        self._inicio = None
+        self._ouviu = False
+        self._avisou = False
+        self.silencioso = False
+
+    def update(self, valor: Optional[float], agora: float) -> bool:
+        """Devolve True na primeira vez que o silencio passa do limite."""
+        if valor is None:
+            self._inicio = None
+            self.silencioso = False
+            return False
+        if valor >= LEVEL_SOUND_PEAK:
+            self._inicio = None
+            self._ouviu = True
+            self._avisou = False
+            self.silencioso = False
+            return False
+        if valor > LEVEL_SILENCE_PEAK:
+            # Zona morta: nao reinicia o tempo nem confirma silencio.
+            return False
+        if not self._ouviu:
+            # Nunca houve som: pode ser uma fonte desligada de proposito.
+            return False
+        if self._inicio is None:
+            self._inicio = agora
+            self.silencioso = False
+            return False
+        if agora - self._inicio >= self.segundos:
+            self.silencioso = True
+            if not self._avisou:
+                self._avisou = True
+                return True
+        return False
+
+
+class AudioLevels:
+    """Le os medidores de pico do Windows para o micro e o audio do jogo.
+
+    Usa pycaw (IAudioMeterInformation), o mesmo pacote do mute. Um dispositivo
+    que nao for encontrado devolve None: a interface mostra "sem leitura" em
+    vez de um zero falso. Fora do Windows nao faz nada.
+    """
+
+    def __init__(self, log: Callable[[str, int], None]) -> None:
+        self._log = log
+        self._names: Tuple[str, str] = ("", "")
+        self._meters: List[Any] = [None, None]
+        self._avisou_erro = False
+
+    def prepare(self, mic: str, jogo: str) -> None:
+        """Abre os medidores quando os dispositivos mudam (resultado em cache)."""
+        nomes = (mic.strip(), jogo.strip())
+        if nomes == self._names:
+            return
+        self._names = nomes
+        self._meters = [
+            self._open(nomes[0], "microfone"),
+            self._open(nomes[1], "audio do jogo"),
+        ]
+
+    def refresh(self, mic: str, jogo: str) -> None:
+        """Le os dispositivos outra vez (usado ao iniciar a live)."""
+        self._names = ("", "")
+        self.prepare(mic, jogo)
+
+    def _open(self, nome: str, rotulo: str) -> Any:
+        if not nome or sys.platform != "win32":
+            return None
+        try:
+            from ctypes import POINTER, cast
+
+            from comtypes import CLSCTX_ALL
+            from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
+        except Exception as exc:
+            if not self._avisou_erro:
+                self._log(f"[AUDIO] Medidores indisponiveis: {exc}", logging.WARNING)
+                self._avisou_erro = True
+            return None
+
+        try:
+            alvo = nome.strip().casefold()
+            dispositivos = AudioUtilities.GetAllDevices()
+            ativos = [d for d in dispositivos if getattr(d, "state", 1) == 1]
+
+            def nome_de(device: Any) -> str:
+                try:
+                    return (device.FriendlyName or "").strip()
+                except Exception:
+                    return ""
+
+            escolhido = None
+            for lista in (ativos, dispositivos):
+                for device in lista:
+                    if nome_de(device).casefold() == alvo:
+                        escolhido = device
+                        break
+                if escolhido is not None:
+                    break
+            if escolhido is None:
+                # O nome do DirectShow pode ter um sufixo ou perder o prefixo.
+                for device in ativos:
+                    amigo = nome_de(device).casefold()
+                    if amigo and (alvo in amigo or amigo in alvo):
+                        escolhido = device
+                        break
+            if escolhido is None:
+                self._log(
+                    f"[AUDIO] Sem medidor para {rotulo}: '{nome}' nao encontrado.",
+                    logging.WARNING,
+                )
+                return None
+            dev = getattr(escolhido, "_dev", escolhido)
+            interface = dev.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
+            self._log(f"[AUDIO] Medidor de {rotulo} ligado ({nome_de(escolhido)}).")
+            return cast(interface, POINTER(IAudioMeterInformation))
+        except Exception as exc:
+            self._log(f"[AUDIO] Falha ao abrir o medidor de {rotulo}: {exc}", logging.WARNING)
+            return None
+
+    def read(self) -> Tuple[Optional[float], Optional[float]]:
+        valores: List[Optional[float]] = []
+        for meter in self._meters:
+            if meter is None:
+                valores.append(None)
+                continue
+            try:
+                valores.append(max(0.0, min(1.0, float(meter.GetPeakValue()))))
+            except Exception:
+                valores.append(None)
+        return valores[0], valores[1]
+
+
 # =============================================================================
 # SONS DOS ALERTAS
 # =============================================================================
@@ -1213,6 +1450,7 @@ def build_ffmpeg_command(
     use_ddagrab: bool,
     zmq_port: Optional[int] = None,
     preview: bool = False,
+    desktop_zmq_port: Optional[int] = None,
 ) -> List[str]:
     """Constroi a linha de comandos completa do FFmpeg.
 
@@ -1229,6 +1467,8 @@ def build_ffmpeg_command(
 
     Se zmq_port for indicado, a cadeia do microfone leva "azmq": o Python
     pode entao mudar o volume do microfone dentro do FFmpeg (mute garantido).
+    desktop_zmq_port faz o mesmo para o audio do jogo. Os volumes iniciais
+    vem de mic_volume/game_volume (0.0 a 1.5).
     """
     res = RESOLUTIONS.get(str(cfg.get("resolution")), RESOLUTIONS[DEFAULT_RESOLUTION])
     width = res["width"]
@@ -1255,6 +1495,10 @@ def build_ffmpeg_command(
         "-nostats",
         "-y",
     ]
+    # Estatisticas ao vivo (como o painel do OBS). O preview usa o stdout para
+    # os JPEG, por isso nao pode levar o relatorio de progresso.
+    if not preview:
+        cmd += ["-progress", "pipe:1"]
 
     # ------------------------------------------------------------------ video
     filter_parts: List[str] = []
@@ -1364,37 +1608,57 @@ def build_ffmpeg_command(
     )
 
     # --------------------------------------------------- mistura do audio
-    def mic_chain(source: str, label: str) -> str:
-        """Cadeia do microfone, com controlo de volume em execucao se houver ZMQ.
+    mic_gain = audio_gain(cfg, "mic_volume")
+    game_gain = audio_gain(cfg, "game_volume")
 
-        O filtro "volume" aceita comandos em tempo real. O "azmq" abre uma
-        porta local por onde o Python envia "volume volume 0" (mudo) ou
-        "volume volume 1" (normal). O silencio passa a ser aplicado sobre o
-        audio que segue para a live, e nao apenas no dispositivo do Windows.
+    def audio_chain(
+        source: str,
+        label: str,
+        instancia: str,
+        ganho: float,
+        porta: Optional[int],
+    ) -> str:
+        """Cadeia com volume inicial e controlo ao vivo se houver ZMQ.
+
+        O filtro tem um nome (volume@mic / volume@jogo): o Python envia
+        comandos para esse nome exato, por isso cada canal muda sozinho.
         """
-        chain = f"{source}aresample=44100:async=1"
-        if zmq_port:
+        chain = (
+            f"{source}aresample=44100:async=1,"
+            f"volume@{instancia}=volume={ganho:.3f}"
+        )
+        if porta:
             bs = "\\"  # o ":" do endereco tem de ser escapado 2 vezes
-            address = f"tcp{bs * 3}://127.0.0.1{bs * 3}:{zmq_port}"
-            chain += f",volume=volume=1.0,azmq=bind_address={address}"
-        else:
-            chain += ",volume=1.0"
+            address = f"tcp{bs * 3}://127.0.0.1{bs * 3}:{porta}"
+            chain += f",azmq=bind_address={address}"
         return chain + label
 
     if not preview:
         afilters: List[str] = []
         if mic_index is not None and desktop_index is not None:
-            afilters.append(mic_chain(f"[{mic_index}:a]", "[amic]"))
             afilters.append(
-                f"[{desktop_index}:a]aresample=44100:async=1,volume=1.0[adesk]"
+                audio_chain(f"[{mic_index}:a]", "[amic]", "mic", mic_gain, zmq_port)
+            )
+            afilters.append(
+                audio_chain(
+                    f"[{desktop_index}:a]", "[adesk]", "jogo", game_gain,
+                    desktop_zmq_port,
+                )
             )
             afilters.append(
                 "[amic][adesk]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]"
             )
         elif mic_index is not None:
-            afilters.append(mic_chain(f"[{mic_index}:a]", "[aout]"))
+            afilters.append(
+                audio_chain(f"[{mic_index}:a]", "[aout]", "mic", mic_gain, zmq_port)
+            )
         elif desktop_index is not None:
-            afilters.append(f"[{desktop_index}:a]aresample=44100:async=1[aout]")
+            afilters.append(
+                audio_chain(
+                    f"[{desktop_index}:a]", "[aout]", "jogo", game_gain,
+                    desktop_zmq_port,
+                )
+            )
         else:
             afilters.append(f"[{silence_index}:a]aresample=44100[aout]")
 
@@ -1496,11 +1760,14 @@ class StreamEngine:
         log: Callable[[str, int], None],
         on_crash: Optional[Callable[[], None]] = None,
         on_hint: Optional[Callable[[str], None]] = None,
+        on_reconnect: Optional[Callable[[str, int, int, float], None]] = None,
     ) -> None:
         self._get_config = get_config
         self._log = log
         self._on_crash = on_crash
         self._on_hint = on_hint
+        # Avisa a interface das tentativas: (estado, tentativa, total, espera).
+        self._on_reconnect = on_reconnect
         # Ultima frase traduzida: evita repetir e serve de fallback no crash.
         self.last_hint = ""
         self._proc: Optional[subprocess.Popen] = None
@@ -1521,10 +1788,31 @@ class StreamEngine:
         self._stopping = False
         # Mute aplicado dentro do FFmpeg (filtro azmq + volume).
         self._zmq_ok: Optional[bool] = None
+        # Um canal por fonte: microfone e jogo. Assim cada volume muda sozinho.
         self._zmq_sock = None
         self._zmq_port = 0
+        self._desk_sock = None
+        self._desk_port = 0
+        # Os comandos de volume passam um de cada vez pelo mesmo socket REQ.
+        self._zmq_lock = threading.Lock()
         self.mic_muted = False
+        self.mic_gain = 1.0
+        self.game_gain = 1.0
         self.stream_mute_supported = False
+        self.gain_supported = False
+        # Reconexao automatica depois de uma queda da ligacao ao Facebook.
+        self.reconnecting = False
+        self.reconnect_failed = False
+        self.reconnect_attempt = 0
+        self.reconnect_total = len(RECONNECT_DELAYS)
+        self._reconnect_thread: Optional[threading.Thread] = None
+        self._reconnect_cancel = threading.Event()
+        # Uma queda durante a tentativa em curso obriga a mais uma tentativa.
+        self._reconnect_pending = False
+        # Estatisticas do FFmpeg (-progress): fps, bitrate, quedas, speed.
+        self._stats: Dict[str, str] = {}
+        self.stats_updated = 0.0
+        self._stats_lock = threading.Lock()
 
     # --------------------------------------------------------------- helpers
     def ffmpeg_exe(self) -> str:
@@ -1616,10 +1904,10 @@ class StreamEngine:
         self._zmq_ok = ok
         return ok
 
-    def _open_zmq(self) -> bool:
-        """Liga-se a porta do filtro azmq dentro do FFmpeg."""
-        if not self._zmq_port:
-            return False
+    def _open_zmq_socket(self, porta: int) -> Any:
+        """Abre um canal REQ para uma porta do azmq (None se falhar)."""
+        if not porta:
+            return None
         try:
             import zmq
 
@@ -1627,49 +1915,123 @@ class StreamEngine:
             sock.setsockopt(zmq.LINGER, 0)
             sock.setsockopt(zmq.SNDTIMEO, 1200)
             sock.setsockopt(zmq.RCVTIMEO, 1200)
-            sock.connect(f"tcp://127.0.0.1:{self._zmq_port}")
-            self._zmq_sock = sock
-            self.stream_mute_supported = True
-            return True
+            sock.connect(f"tcp://127.0.0.1:{porta}")
+            return sock
         except Exception as exc:
-            self._log(f"[MIC] Nao foi possivel ligar ao azmq: {exc}", logging.WARNING)
-            self._zmq_sock = None
-            self.stream_mute_supported = False
-            return False
+            self._log(f"[AUDIO] Nao foi possivel ligar ao volume: {exc}", logging.WARNING)
+            return None
+
+    def _open_zmq(self) -> bool:
+        """Liga-se aos filtros azmq do microfone e do audio do jogo."""
+        self._zmq_sock = self._open_zmq_socket(self._zmq_port)
+        self._desk_sock = self._open_zmq_socket(self._desk_port)
+        self.stream_mute_supported = self._zmq_sock is not None
+        self.gain_supported = (
+            self.stream_mute_supported or self._desk_sock is not None
+        )
+        return self.gain_supported
 
     def _close_zmq(self) -> None:
-        sock = self._zmq_sock
-        self._zmq_sock = None
-        if sock is not None:
-            try:
-                sock.close(linger=0)
-            except Exception:
-                pass
+        for atributo in ("_zmq_sock", "_desk_sock"):
+            sock = getattr(self, atributo)
+            setattr(self, atributo, None)
+            if sock is not None:
+                try:
+                    sock.close(linger=0)
+                except Exception:
+                    pass
         self.stream_mute_supported = False
+        self.gain_supported = False
         self._zmq_port = 0
+        self._desk_port = 0
+
+    def _send_volume(self, canal: str, valor: float) -> bool:
+        """Envia o volume para o filtro volume@mic ou volume@jogo."""
+        sock = self._zmq_sock if canal == "mic" else self._desk_sock
+        if not self.is_running or sock is None:
+            return False
+        try:
+            with self._zmq_lock:
+                sock.send_string(f"volume@{canal} volume {valor:.3f}")
+                reply = sock.recv_string()
+        except Exception as exc:
+            self._log(
+                f"[AUDIO] Sem resposta do FFmpeg ao volume ({canal}): {exc}",
+                logging.WARNING,
+            )
+            return False
+        # O FFmpeg responde "0 Success" quando aceita o comando.
+        if not str(reply).startswith("0"):
+            self._log(
+                f"[AUDIO] O FFmpeg recusou o volume ({canal}): {reply}",
+                logging.WARNING,
+            )
+            return False
+        return True
+
+    def set_gain(self, canal: str, valor: float) -> bool:
+        """Muda o volume de um canal durante a live (0.0 a MAX_GAIN).
+
+        Devolve True quando o FFmpeg confirma. O valor fica guardado mesmo sem
+        confirmacao, para ser aplicado no proximo arranque.
+        """
+        try:
+            valor = float(valor)
+        except (TypeError, ValueError):
+            return False
+        valor = max(0.0, min(MAX_GAIN, valor))
+        if canal == "mic":
+            self.mic_gain = valor
+            return self._send_volume("mic", 0.0 if self.mic_muted else valor)
+        if canal == "jogo":
+            self.game_gain = valor
+            return self._send_volume("jogo", valor)
+        return False
 
     def set_stream_mute(self, mute: bool) -> bool:
         """Aplica o mute no audio que vai para a live (dentro do FFmpeg).
 
-        Devolve True quando o FFmpeg confirma a mudanca. Devolve False quando
-        a live nao esta ativa ou quando o mute nao pode ser garantido.
+        O volume do mixer e mantido: ao ativar a voz outra vez, o microfone
+        volta ao valor escolhido, nao a 100%.
         """
         self.mic_muted = bool(mute)
-        sock = self._zmq_sock
-        if not self.is_running or sock is None:
+        if not self.is_running or self._zmq_sock is None:
             return False
-        try:
-            sock.send_string(f"volume volume {0 if mute else 1}")
-            reply = sock.recv_string()
-        except Exception as exc:
-            self._log(f"[MIC] Sem resposta do FFmpeg ao mute: {exc}", logging.WARNING)
-            return False
-        # O FFmpeg responde "0 Success" quando aceita o comando.
-        if not str(reply).startswith("0"):
-            self._log(f"[MIC] O FFmpeg recusou o mute: {reply}", logging.WARNING)
+        if not self._send_volume("mic", 0.0 if mute else self.mic_gain):
             return False
         self._log(f"[MIC] Audio enviado {'MUDO' if mute else 'ATIVO'} (FFmpeg).")
         return True
+
+    # Chaves do relatorio -progress do FFmpeg (uma por linha, sem espacos).
+    _STATS_KEYS = {
+        "frame", "fps", "bitrate", "total_size", "out_time_us", "out_time_ms",
+        "out_time", "dup_frames", "drop_frames", "speed",
+    }
+
+    def _parse_progress(self, line: str) -> bool:
+        """Guarda uma linha do -progress e impede que va para a consola.
+
+        Devolve True sempre que a linha e do relatorio de progresso, mesmo que
+        seja a marcacao final (progress=continue/end).
+        """
+        if not line or "=" not in line or " " in line:
+            return False
+        chave, _, valor = line.partition("=")
+        if chave != "progress" and chave not in self._STATS_KEYS and not chave.startswith("stream_"):
+            return False
+        if chave == "progress":
+            if valor in ("continue", "end"):
+                with self._stats_lock:
+                    self.stats_updated = time.time()
+            return True
+        with self._stats_lock:
+            self._stats[chave] = valor
+        return True
+
+    def stream_stats(self) -> Dict[str, str]:
+        """Copia das ultimas estatisticas (segura entre threads)."""
+        with self._stats_lock:
+            return dict(self._stats)
 
     def _should_log(self, line: str) -> bool:
         """Filtra o ruido do FFmpeg antes de chegar a consola."""
@@ -1687,6 +2049,8 @@ class StreamEngine:
                 return
             for raw in iter(proc.stdout.readline, b""):
                 line = raw.decode("utf-8", "replace").rstrip()
+                if self._parse_progress(line):
+                    continue
                 low = line.lower()
                 if any(p in low for p in ("error", "cannot", "failed", "not found")):
                     self.last_error = line[-160:]
@@ -1720,12 +2084,14 @@ class StreamEngine:
     def _handle_unexpected_exit(self, code: int, proc: Optional[subprocess.Popen] = None) -> None:
         """Trata a morte inesperada do FFmpeg a meio da transmissao.
 
-        Avisa a aplicacao, que para a Graph API, limpa o banner e atualiza
-        a interface pela fila.
+        Numa live, tenta reconectar algumas vezes antes de avisar a aplicacao
+        de que a transmissao acabou. Numa gravacao para ficheiro nao ha o que
+        reconectar: o ficheiro fica como esta.
         """
         with self._lock:
             self._proc = None
             self.is_running = False
+            inicio = self.started_at
             self.started_at = 0.0
         # Sem FFmpeg nao ha mute no stream possivel.
         self._close_zmq()
@@ -1737,37 +2103,168 @@ class StreamEngine:
                         stream.close()
                 except Exception:
                     pass
+
         if str(self._get_config().get("output_mode") or "live") == "file":
             self._log(
                 f"[REC] O FFmpeg terminou sozinho (código {code}). "
                 "A gravação parou e o ficheiro pode estar incompleto.",
                 logging.ERROR,
             )
-        else:
+            self._crash_notify()
+            return
+
+        with self._lock:
+            parado = self._stopping or self._shutting_down
+            if not parado and self._reconnect_thread is None:
+                self.reconnect_failed = False
+                self.reconnect_attempt = 0
+                self.reconnecting = True
+                self._reconnect_pending = False
+                self._reconnect_cancel.clear()
+                motor = threading.Thread(
+                    target=self._reconnect_loop,
+                    args=(code, inicio),
+                    daemon=True,
+                )
+                self._reconnect_thread = motor
+            else:
+                motor = None
+                em_curso = self._reconnect_thread is not None
+
+        if parado:
+            # A paragem foi pedida: nao e uma falha nem precisa de aviso.
+            return
+        if motor is not None:
             self._log(
-                f"[LIVE] O FFmpeg terminou sozinho (código {code}). "
-                "Transmissão parada e monitorização encerrada.",
-                logging.ERROR,
+                f"[LIVE] A ligacao caiu (codigo {code}). "
+                f"A tentar reconectar ate {self.reconnect_total} vezes...",
+                logging.WARNING,
             )
+            motor.start()
+            return
+        if em_curso:
+            with self._lock:
+                self._reconnect_pending = True
+            self._log(
+                f"[LIVE] O FFmpeg caiu outra vez (codigo {code}) durante a reconexao.",
+                logging.WARNING,
+            )
+            return
+
+        self._log(
+            f"[LIVE] O FFmpeg terminou sozinho (código {code}). "
+            "Transmissão parada e monitorização encerrada.",
+            logging.ERROR,
+        )
+        self._crash_notify()
+
+    def _notify_reconnect(self, estado: str, tentativa: int, total: int, espera: float) -> None:
+        """Envia o estado da reconexao para a interface (nunca rebenta)."""
+        if self._on_reconnect is None:
+            return
+        try:
+            self._on_reconnect(estado, tentativa, total, espera)
+        except Exception:
+            pass
+
+    def _crash_notify(self) -> None:
+        """Avisa a aplicacao de que a transmissao acabou mesmo."""
+        self.reconnecting = False
         if self._on_crash is not None:
             try:
                 self._on_crash()
             except Exception as exc:
                 self._log(f"[LIVE] Erro ao tratar a falha do FFmpeg: {exc}", logging.ERROR)
 
+    def _reconnect_loop(self, code: int, inicio: float) -> None:
+        """Tenta voltar a ligar a live depois de uma queda.
+
+        Espera entre tentativas para nao martelar o servidor. Se o utilizador
+        carregar em Parar, o evento de cancelamento acaba o ciclo depressa.
+        """
+        total = self.reconnect_total
+        try:
+            for tentativa, espera in enumerate(RECONNECT_DELAYS, start=1):
+                with self._lock:
+                    if self._shutting_down or self._stopping:
+                        return
+                self.reconnect_attempt = tentativa
+                self._notify_reconnect("waiting", tentativa, total, espera)
+                self._log(
+                    f"[LIVE] Reconexao {tentativa} de {total} em {espera:.0f} s.",
+                    logging.WARNING,
+                )
+                if self._reconnect_cancel.wait(espera):
+                    return
+                with self._lock:
+                    if self._shutting_down or self._stopping:
+                        return
+                self._notify_reconnect("connecting", tentativa, total, 0.0)
+                # Limpa a queda da tentativa anterior antes de arrancar outra.
+                self._reconnect_pending = False
+                try:
+                    ok = self.start(reconnect=True)
+                except Exception as exc:
+                    self._log(f"[LIVE] Erro ao reconectar: {exc}", logging.ERROR)
+                    ok = False
+                if ok and self.is_running and not self._reconnect_pending:
+                    # A sessao e a mesma: o cronometro nao volta a zero.
+                    if inicio:
+                        self.started_at = inicio
+                    self.reconnect_failed = False
+                    self._log(
+                        f"[LIVE] Ligacao restabelecida na tentativa {tentativa} de {total}.",
+                        logging.WARNING,
+                    )
+                    self._notify_reconnect("ok", tentativa, total, 0.0)
+                    return
+                self._log(
+                    f"[LIVE] Tentativa {tentativa} de {total} sem sucesso.",
+                    logging.WARNING,
+                )
+
+            self.reconnect_failed = True
+            self._log(
+                f"[LIVE] Nao foi possivel reconectar apos {total} tentativas. "
+                "A transmissao parou.",
+                logging.ERROR,
+            )
+            self._notify_reconnect("failed", total, total, 0.0)
+            self._crash_notify()
+        finally:
+            with self._lock:
+                self._reconnect_thread = None
+                self.reconnecting = False
+
     # ---------------------------------------------------------------- start
-    def start(self) -> bool:
-        """Arranca a live. Tenta ddagrab e, se falhar, cai para gdigrab."""
+    def start(self, reconnect: bool = False) -> bool:
+        """Arranca a live. Tenta ddagrab e, se falhar, cai para gdigrab.
+
+        reconnect=True vem da reconexao automatica: nao reativa um arranque
+        que o utilizador ja mandou parar.
+        """
         if self.is_running:
             self._log("[LIVE] Ja existe uma transmissao ativa.", logging.WARNING)
             return True
         with self._lock:
-            self._shutting_down = False
+            if reconnect:
+                if self._shutting_down or self._stopping:
+                    return False
+            else:
+                self._shutting_down = False
+                # Uma live nova nao herda o aviso da reconexao anterior.
+                self.reconnect_failed = False
         self.encoder_failed = ""
         self.last_error = ""
         self.last_hint = ""
+        with self._stats_lock:
+            self._stats.clear()
+            self.stats_updated = 0.0
 
         cfg = self._get_config()
+        # Volumes do mixer: o valor atual da interface manda no arranque.
+        self.mic_gain = audio_gain(cfg, "mic_volume")
+        self.game_gain = audio_gain(cfg, "game_volume")
         file_mode = str(cfg.get("output_mode") or "live") == "file"
         if file_mode:
             path = str(cfg.get("output_file") or "").strip()
@@ -1807,7 +2304,12 @@ class StreamEngine:
 
         # Mute garantido: escolhe a porta do azmq antes de montar o comando.
         use_zmq = self.probe_stream_mute()
-        self._zmq_port = find_free_port() if use_zmq else 0
+        tem_mic = bool(str(cfg.get("mic_device") or "").strip())
+        tem_jogo = bool(str(cfg.get("desktop_device") or "").strip())
+        if tem_mic and tem_jogo and cfg.get("mic_device") == cfg.get("desktop_device"):
+            tem_jogo = False
+        self._zmq_port = find_free_port() if (use_zmq and tem_mic) else 0
+        self._desk_port = find_free_port() if (use_zmq and tem_jogo) else 0
 
         attempts: List[bool] = []
         if self.probe_ddagrab():
@@ -1877,6 +2379,7 @@ class StreamEngine:
         cmd = build_ffmpeg_command(
             cfg, ALERT_FILE, font_path, exe, use_ddagrab,
             self._zmq_port if use_zmq else None,
+            desktop_zmq_port=self._desk_port if use_zmq else None,
         )
 
         self._log(f"[FFMPEG] Captura: {'ddagrab' if use_ddagrab else 'gdigrab'}")
@@ -1935,13 +2438,26 @@ class StreamEngine:
 
         # Liga o controlo de audio do FFmpeg e reaplica o estado do microfone
         # (a live pode comecar ja com o mic silenciado).
-        if use_zmq:
+        if use_zmq and (self._zmq_port or self._desk_port):
             if self._open_zmq():
-                if not self.set_stream_mute(self.mic_muted):
-                    self._log("[MIC] Mute do stream nao confirmado no arranque.", logging.WARNING)
+                if self._zmq_sock is not None:
+                    if not self.set_stream_mute(self.mic_muted):
+                        self._log(
+                            "[MIC] Mute do stream nao confirmado no arranque.",
+                            logging.WARNING,
+                        )
+                else:
+                    self._log(
+                        "[MIC] Sem controlo de mute no FFmpeg: o F10 so silencia o Windows.",
+                        logging.WARNING,
+                    )
+                if self._desk_sock is not None:
+                    # Repoe o volume do jogo escolhido antes da queda/arranque.
+                    self.set_gain("jogo", self.game_gain)
             else:
                 self._log(
-                    "[MIC] Sem controlo de mute no FFmpeg: o F10 so silencia o Windows.",
+                    "[MIC] Sem controlo de mute/volume no FFmpeg: os volumes so "
+                    "ficam guardados para o proximo inicio.",
                     logging.WARNING,
                 )
 
@@ -1982,8 +2498,12 @@ class StreamEngine:
                 pass
 
     def stop(self) -> None:
-        """Encerra o FFmpeg de forma limpa (q no stdin) e fecha o canal de audio."""
+        """Encerra o FFmpeg de forma limpa (q no stdin) e fecha o canal de audio.
+
+        Tambem cancela uma reconexao em curso, para o utilizador poder desistir.
+        """
         file_mode = str(self._get_config().get("output_mode") or "live") == "file"
+        self._reconnect_cancel.set()
         with self._lock:
             proc = self._proc
             self._proc = None
@@ -2405,9 +2925,16 @@ class FacebookLiveApp(ctk.CTk):
 
         # ---- modulos internos ------------------------------------------------
         self.mic = MicController(self.log)
+        self.audio_meter = AudioLevels(self.log)
+        self.watch_mic = SilenceWatcher(LEVEL_SILENCE_SECONDS)
+        self.watch_game = SilenceWatcher(LEVEL_SILENCE_GAME_SECONDS)
         self.alerts = AlertManager(self.get_config, self.log, self._queue_toast)
         self.engine = StreamEngine(
-            self.get_config, self.log, self._engine_crashed, self._queue_hint
+            self.get_config,
+            self.log,
+            self._engine_crashed,
+            self._queue_hint,
+            self._queue_reconnect,
         )
         self.monitor = GraphMonitor(self.get_config, self._on_api_alert, self.log)
         self.hotkeys = HotkeyManager(self.log, self._hk_toggle_live, self._hk_toggle_mic, self._hk_test_alert)
@@ -2420,6 +2947,8 @@ class FacebookLiveApp(ctk.CTk):
         self._selftest_engine: Optional[StreamEngine] = None
         # Fica True entre o inicio e a paragem de uma gravacao para ficheiro.
         self._recording_to_file = False
+        # True enquanto a live tenta voltar a ligar sozinha depois de uma queda.
+        self._reconnecting = False
         self._closing = False
         # Estado do microfone na interface (fonte unica para o botao/F10).
         self._mic_muted = False
@@ -2435,6 +2964,11 @@ class FacebookLiveApp(ctk.CTk):
         self.preview_photo: Optional[Any] = None
         # Evita repetir o aviso de token invalido a cada segundo.
         self._api_token_warned = False
+        # Aviso de codificador sobrecarregado (uma vez por episodio).
+        self._stats_warned = False
+        self._stats_warn_after = 0.0
+        # Aviso de volume sem efeito na live (uma vez por episodio).
+        self._gain_warned = False
 
         self._setup_window()
         self._setup_logging()
@@ -2448,6 +2982,7 @@ class FacebookLiveApp(ctk.CTk):
         self.after(200, self._refresh_devices_async)
         self.after(150, self._process_ui_queue)
         self.after(1000, self._tick_status)
+        self.after(LEVEL_POLL_MS, self._tick_levels)
 
     # ------------------------------------------------------------------ setup
     def _setup_window(self) -> None:
@@ -2523,6 +3058,10 @@ class FacebookLiveApp(ctk.CTk):
         """Frase curta sobre um erro do FFmpeg, para o rodape."""
         self._ui_queue.put(("hint", text))
 
+    def _queue_reconnect(self, estado: str, tentativa: int, total: int, espera: float) -> None:
+        """Estado da reconexao automatica, para a thread da interface."""
+        self._ui_queue.put(("reconnect", (estado, tentativa, total, espera)))
+
     # -------------------------------------------------------------- construcao
     def _build_ui(self) -> None:
         header = ctk.CTkFrame(self, fg_color="transparent")
@@ -2550,6 +3089,12 @@ class FacebookLiveApp(ctk.CTk):
             text_color="#8a8a95",
         )
         self.timer_label.pack(side="right", padx=(0, 16))
+
+        # Estatisticas da live, como o painel "Estatisticas" do OBS.
+        self.stats_label = ctk.CTkLabel(
+            header, text="", font=ctk.CTkFont(size=12), text_color="#8a8a95"
+        )
+        self.stats_label.pack(side="right", padx=(0, 14))
 
         self.tabs = ctk.CTkTabview(
             self,
@@ -2874,12 +3419,77 @@ class FacebookLiveApp(ctk.CTk):
         )
         self.mute_mode_label.grid(row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=(0, 14))
 
+        # ---------------- niveis de audio e aviso de silencio ----------------
+        levels = ctk.CTkFrame(right, fg_color="#15151b", corner_radius=12)
+        levels.grid(row=6, column=0, sticky="ew", padx=18, pady=(0, 8))
+        levels.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            levels, text="Níveis e volumes", font=ctk.CTkFont(size=14, weight="bold")
+        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=16, pady=(12, 2))
+        self.level_state = ctk.CTkLabel(
+            levels, text="parado", font=ctk.CTkFont(size=11), text_color="#8a8a95"
+        )
+        self.level_state.grid(row=0, column=2, sticky="e", padx=16, pady=(12, 2))
+
+        def barra_nivel(linha: int, texto: str, chave: str) -> Tuple[Any, Any, Any]:
+            """Barra de nivel + slider de volume do mixer (0 a 150%)."""
+            ctk.CTkLabel(
+                levels, text=texto, font=ctk.CTkFont(size=12), width=104, anchor="w"
+            ).grid(row=linha, column=0, sticky="w", padx=(16, 8), pady=2)
+            meio = ctk.CTkFrame(levels, fg_color="transparent")
+            meio.grid(row=linha, column=1, sticky="ew", pady=1)
+            meio.grid_columnconfigure(0, weight=1)
+            bar = ctk.CTkProgressBar(meio, height=7, progress_color="#38d17a")
+            bar.set(0)
+            bar.grid(row=0, column=0, sticky="ew")
+            slider = ctk.CTkSlider(
+                meio,
+                from_=0,
+                to=MAX_GAIN,
+                number_of_steps=30,
+                height=14,
+                command=lambda valor, c=chave: self._volume_changed(c, valor),
+            )
+            slider.set(1.0)
+            slider.grid(row=1, column=0, sticky="ew", pady=(1, 0))
+            valor = ctk.CTkLabel(
+                levels,
+                text="100%\n--",
+                font=ctk.CTkFont(size=10),
+                width=76,
+                anchor="e",
+                justify="right",
+            )
+            valor.grid(row=linha, column=2, sticky="e", padx=(8, 16), pady=2)
+            return bar, valor, slider
+
+        self.bar_mic, self.val_mic, self.slider_mic = barra_nivel(1, "Microfone", "mic")
+        self.bar_game, self.val_game, self.slider_game = barra_nivel(
+            2, "Jogo / sistema", "jogo"
+        )
+
+        self.level_hint = ctk.CTkLabel(
+            levels,
+            text="",
+            font=ctk.CTkFont(size=11),
+            text_color="#ffb02e",
+            anchor="w",
+            justify="left",
+            wraplength=400,
+        )
+        self.level_hint.grid(
+            row=3, column=0, columnspan=3, sticky="ew", padx=16, pady=(2, 10)
+        )
+        # Sem aviso, a linha fica escondida para a caixa ser mais baixa.
+        self.level_hint.grid_remove()
+
         ctk.CTkLabel(
             right,
             text="Atalhos globais:  F9  Iniciar/Parar  •  F10  Microfone  •  F11  Alerta de teste",
             font=ctk.CTkFont(size=11),
             text_color="#9a9aa5",
-        ).grid(row=6, column=0, sticky="w", padx=18, pady=(0, 16))
+        ).grid(row=7, column=0, sticky="w", padx=18, pady=(0, 16))
 
     # --------------------------------------------- aba Pre-visualizacao
     def _build_tab_preview(self, parent: ctk.CTkFrame) -> None:
@@ -3121,6 +3731,8 @@ class FacebookLiveApp(ctk.CTk):
         )
         self.entry_output_file.delete(0, "end")
         self.entry_output_file.insert(0, str(cfg.get("output_file") or ""))
+        self.slider_mic.set(audio_gain(cfg, "mic_volume"))
+        self.slider_game.set(audio_gain(cfg, "game_volume"))
 
         if bool(cfg.get("webcam_enabled")):
             self.switch_webcam.select()
@@ -3160,6 +3772,8 @@ class FacebookLiveApp(ctk.CTk):
         self.config["desktop_device"] = (
             "" if self.combo_desktop.get() == "(nenhum)" else self.combo_desktop.get()
         )
+        self.config["mic_volume"] = round(float(self.slider_mic.get()), 2)
+        self.config["game_volume"] = round(float(self.slider_game.get()), 2)
 
         self.config["alert_followers"] = bool(self.chk_followers.get())
         self.config["alert_supporters"] = bool(self.chk_supporters.get())
@@ -3292,7 +3906,8 @@ class FacebookLiveApp(ctk.CTk):
 
     def _update_live_buttons(self) -> None:
         """Textos dos botoes e destino mudam com o modo (live ou gravacao)."""
-        running = self.engine.is_running
+        # A reconectar conta como ativo: Parar tem de continuar disponivel.
+        running = self.engine.is_running or self._reconnecting
         self.btn_start.configure(
             text="▶  Iniciar Live",
             state="disabled" if running or self._selftest_running else "normal",
@@ -3697,7 +4312,12 @@ class FacebookLiveApp(ctk.CTk):
 
     def _start_mode(self, file_mode: bool) -> None:
         """Inicia a live (file_mode=False) ou grava (file_mode=True)."""
-        if self._live_button_busy or self.engine.is_running or self._selftest_running:
+        if (
+            self._live_button_busy
+            or self.engine.is_running
+            or self._reconnecting
+            or self._selftest_running
+        ):
             return
         self._sync_config_from_widgets()
         if file_mode:
@@ -3839,14 +4459,53 @@ class FacebookLiveApp(ctk.CTk):
         self._stop_side_systems()
         self._ui_queue.put(("crash", None))
 
+    def _on_reconnect_event(
+        self, estado: str, tentativa: int, total: int, espera: float
+    ) -> None:
+        """Mostra no ecra a reconexao e repoe o estado quando a live volta."""
+        if estado in ("waiting", "connecting"):
+            self._reconnecting = True
+            self._live_button_busy = False
+            self.state_badge.configure(
+                text=f"● A RECONECTAR {tentativa}/{total}", text_color="#ffb02e"
+            )
+            if estado == "waiting":
+                segundos = max(1, int(round(espera)))
+                self.footer(
+                    f"⚠ Ligação caiu. Tentativa {tentativa} de {total} "
+                    f"daqui a {segundos} s. Use 'Parar' para desistir."
+                )
+            else:
+                self.footer(f"⚠ A tentar reconectar... ({tentativa} de {total}).")
+            self._update_live_buttons()
+            return
+        if estado == "ok":
+            self._reconnecting = False
+            self._reset_level_watch()
+            self._stats_warned = False
+            self._stats_warn_after = time.time() + 12
+            self.sleep_blocker.acquire()
+            self.state_badge.configure(text="● EM DIRETO", text_color="#38d17a")
+            self.footer("Ligação restabelecida. A transmissão continua.")
+            self._update_live_buttons()
+            self._update_mute_mode_label()
+            return
+        # "failed": o evento "crash" que vem a seguir mostra o estado parado.
+        self._reconnecting = False
+
     def _on_state(self, running: bool) -> None:
         """Atualiza botoes/indicadores quando o estado do motor muda."""
         self._live_button_busy = False
+        self._reconnecting = False
+        self._gain_warned = False
+        self._reset_level_watch()
         # A gravar: vale o modo fixado no arranque, nao o que esta no combo.
         file_mode = self._recording_to_file
         if running:
             # A live/gravacao nao pode ser interrompida pela suspensao do PC.
             self.sleep_blocker.acquire()
+            self._stats_warned = False
+            self._stats_warn_after = time.time() + 12
             self.state_badge.configure(
                 text="● A GRAVAR" if file_mode else "● EM DIRETO", text_color="#38d17a"
             )
@@ -3859,6 +4518,7 @@ class FacebookLiveApp(ctk.CTk):
             self.sleep_blocker.release()
             self.state_badge.configure(text="● PARADO", text_color="#ff5a5a")
             self.timer_label.configure(text="00:00:00")
+            self.stats_label.configure(text="")
             self.footer("Parado.")
             self.encoder_used_label.configure(text="")
             self._recording_to_file = False
@@ -3892,6 +4552,8 @@ class FacebookLiveApp(ctk.CTk):
         self._ui_queue.put(("mute_mode", None))
 
     def _apply_mic_state(self, muted: bool) -> None:
+        # O mute muda o que o medidor mostra: recomeca a contagem de silencio.
+        self.watch_mic.reset()
         if muted:
             self.mic_indicator.configure(text="● MUTADO", text_color="#ff5a5a")
             self.btn_mute.configure(text="🎙  Ativar Microfone  (F10)", fg_color="#b02a2a", hover_color="#c73333")
@@ -4030,6 +4692,8 @@ class FacebookLiveApp(ctk.CTk):
                         image=None, text="Sem foto: a webcam não abriu."
                     )
                     self.footer(f"⚠ {payload}")
+                elif kind == "reconnect":
+                    self._on_reconnect_event(*payload)
                 elif kind == "crash":
                     # O FFmpeg morreu sozinho: estado parado e aviso visivel.
                     crashed_file = self._recording_to_file
@@ -4038,7 +4702,12 @@ class FacebookLiveApp(ctk.CTk):
                         or self.engine.last_hint
                     )
                     self._on_state(False)
-                    if dica:
+                    if self.engine.reconnect_failed:
+                        self.footer(
+                            "⚠ A ligação caiu e não foi possível reconectar após "
+                            f"{self.engine.reconnect_total} tentativas. Veja a consola."
+                        )
+                    elif dica:
                         self.footer(f"⚠ {dica}")
                     else:
                         self.footer(
@@ -4112,7 +4781,7 @@ class FacebookLiveApp(ctk.CTk):
         self._toast_job = None
 
     def _hotkey_live(self) -> None:
-        if self.engine.is_running:
+        if self.engine.is_running or self._reconnecting:
             self._stop_live_clicked()
         else:
             self._start_live_clicked()
@@ -4120,10 +4789,181 @@ class FacebookLiveApp(ctk.CTk):
     def footer(self, text: str) -> None:
         self.footer_label.configure(text=text)
 
+    def _reset_level_watch(self) -> None:
+        """Limpa os avisos de silencio (novo arranque, mute ou reconexao)."""
+        self.watch_mic.reset()
+        self.watch_game.reset()
+        try:
+            self.level_hint.configure(text="")
+            self.level_hint.grid_remove()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _level_text(peak: Optional[float]) -> str:
+        db = audio_level_db(peak)
+        return "sem leitura" if db is None else f"{db:.0f} dB"
+
+    def _warn_silence(self, fonte: str) -> None:
+        """Aviso unico quando o micro ou o jogo ficam sem som na live."""
+        if fonte == "mic":
+            # Silencio pedido (F10 ou mute do Windows) nao e falha.
+            if self.mic.get_mute():
+                self.watch_mic.reset()
+                return
+            self.log(
+                "[AUDIO] Microfone em silencio durante a live. "
+                "Verifique o mute e o cabo.",
+                logging.WARNING,
+            )
+            self.footer(
+                "⚠ Microfone em silêncio durante a live. Verifique o mute e o cabo."
+            )
+            return
+        self.log(
+            "[AUDIO] Audio do jogo em silencio durante a live. "
+            "Verifique o dispositivo e o volume.",
+            logging.WARNING,
+        )
+        self.footer(
+            "⚠ Áudio do jogo em silêncio durante a live. "
+            "Verifique o dispositivo e o volume."
+        )
+
+    def _volume_changed(self, canal: str, valor: float) -> None:
+        """Guarda o volume do mixer e aplica-o ja, se a live estiver a correr."""
+        valor = max(0.0, min(MAX_GAIN, round(float(valor), 2)))
+        chave = "mic_volume" if canal == "mic" else "game_volume"
+        self.config[chave] = valor
+        dispositivo = "mic_device" if canal == "mic" else "desktop_device"
+        tem_fonte = bool(str(self.config.get(dispositivo) or "").strip())
+        if self.engine.is_running and tem_fonte:
+            if not self.engine.set_gain(canal, valor) and not self._gain_warned:
+                self._gain_warned = True
+                self.log(
+                    "[AUDIO] Volume sem efeito na live: o FFmpeg nao tem azmq.",
+                    logging.WARNING,
+                )
+                self.footer(
+                    "⚠ Volume sem efeito na live. Este canal não tem controlo "
+                    "azmq; o valor só conta no próximo início."
+                )
+
+    def _update_levels(self) -> None:
+        """Le os dois medidores e atualiza barras, valores e avisos."""
+        mic_nome = str(self.config.get("mic_device") or "").strip()
+        jogo_nome = str(self.config.get("desktop_device") or "").strip()
+        if jogo_nome and jogo_nome == mic_nome:
+            # O FFmpeg ignora o audio do sistema repetido: nao ha segundo medidor.
+            jogo_nome = ""
+        self.audio_meter.prepare(mic_nome, jogo_nome)
+        pico_mic, pico_jogo = self.audio_meter.read()
+        ao_vivo = self.engine.is_running and not self._recording_to_file
+        agora = time.time()
+
+        pct_mic = int(round(self.slider_mic.get() * 100))
+        pct_jogo = int(round(self.slider_game.get() * 100))
+        ganho_mic = float(self.slider_mic.get())
+        ganho_jogo = float(self.slider_game.get())
+        # A barra mostra o nivel que sai para a live (depois do volume), como
+        # no OBS. O pico do Windows e escalado pelo valor do mixer.
+        if pico_mic is not None:
+            pico_mic = min(1.0, pico_mic * ganho_mic)
+        if pico_jogo is not None:
+            pico_jogo = min(1.0, pico_jogo * ganho_jogo)
+
+        if self._mic_muted:
+            self.watch_mic.reset()
+            self.bar_mic.set(0.0)
+            self.val_mic.configure(text=f"{pct_mic}%\nMUDO")
+            self.bar_mic.configure(progress_color="#8a8a95")
+        else:
+            if ao_vivo and ganho_mic > 0.001:
+                if self.watch_mic.update(pico_mic, agora):
+                    self._warn_silence("mic")
+            else:
+                # Volume a zero e uma escolha, nao uma falha.
+                self.watch_mic.reset()
+            self.bar_mic.set(audio_level_percent(pico_mic))
+            self.val_mic.configure(text=f"{pct_mic}%\n{self._level_text(pico_mic)}")
+            cor = "#8a8a95" if pico_mic is None else "#38d17a"
+            if self.watch_mic.silencioso:
+                cor = "#ffb02e"
+            self.bar_mic.configure(progress_color=cor)
+
+        if ao_vivo and ganho_jogo > 0.001:
+            if self.watch_game.update(pico_jogo, agora):
+                self._warn_silence("jogo")
+        else:
+            self.watch_game.reset()
+        self.bar_game.set(audio_level_percent(pico_jogo))
+        self.val_game.configure(text=f"{pct_jogo}%\n{self._level_text(pico_jogo)}")
+        cor_jogo = "#8a8a95" if pico_jogo is None else "#38d17a"
+        if self.watch_game.silencioso:
+            cor_jogo = "#ffb02e"
+        self.bar_game.configure(progress_color=cor_jogo)
+
+        self.level_state.configure(
+            text="ao vivo" if ao_vivo else "parado",
+            text_color="#38d17a" if ao_vivo else "#8a8a95",
+        )
+        avisos: List[str] = []
+        if self.watch_mic.silencioso:
+            avisos.append("⚠ Microfone em silêncio")
+        if self.watch_game.silencioso:
+            avisos.append("⚠ Áudio do jogo em silêncio")
+        if avisos:
+            self.level_hint.configure(text="    ".join(avisos))
+            self.level_hint.grid()
+        else:
+            self.level_hint.grid_remove()
+
+    def _tick_levels(self) -> None:
+        """Atualiza as barras varias vezes por segundo, na thread do Tk."""
+        try:
+            self._update_levels()
+        except Exception:
+            # Um medidor que desapareca nao pode fechar a aplicacao.
+            pass
+        if not self._closing:
+            self.after(LEVEL_POLL_MS, self._tick_levels)
+
+    def _update_stats(self) -> None:
+        """Mostra fps, bitrate, velocidade e quedas (painel do OBS)."""
+        if not self.engine.is_running:
+            self.stats_label.configure(text="")
+            return
+        texto, sobrecarga = format_stream_stats(self.engine.stream_stats())
+        if not texto:
+            self.stats_label.configure(text="a medir...", text_color="#8a8a95")
+            return
+        self.stats_label.configure(
+            text=texto,
+            text_color="#ffb02e" if sobrecarga else "#8a8a95",
+        )
+        if (
+            sobrecarga
+            and not self._stats_warned
+            and time.time() >= self._stats_warn_after
+        ):
+            self._stats_warned = True
+            self.log(
+                "[LIVE] Codificador sobrecarregado (veja as estatisticas no topo). "
+                "Baixe a qualidade ou feche programas.",
+                logging.WARNING,
+            )
+            self.footer(
+                "⚠ Codificador sobrecarregado: a live pode falhar. "
+                "Baixe a qualidade ou feche programas."
+            )
+        elif not sobrecarga:
+            self._stats_warned = False
+
     def _tick_status(self) -> None:
         if self.engine.is_running:
             self.timer_label.configure(text=format_duration(self.engine.elapsed()))
         self._update_api_status()
+        self._update_stats()
         if not self._closing:
             self.after(1000, self._tick_status)
 

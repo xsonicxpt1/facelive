@@ -221,6 +221,15 @@ pré-visualização não abre.
 O topo muda para "● EM DIRETO", o relógio começa a contar e o botão
 "Iniciar" fica desativado.
 
+Ao lado do relógio aparecem as estatísticas da live, como no painel do OBS:
+`30 fps · 3500 kbps · 1.00x`. Se a velocidade ficar abaixo de 0.95x, o valor
+fica laranja e o rodapé avisa que o codificador está sobrecarregado.
+
+Se o FFmpeg descartar frames para manter o ritmo, aparece também
+`N frames descartados`. Esse número conta frames que o FFmpeg deitou fora;
+não conta pacotes perdidos na internet. Um 0 ou N/A não garante uma rede
+perfeita, por isso não aparece no topo.
+
 Enquanto a live corre, o Windows não entra em suspensão e o ecrã não
 desliga. A consola mostra `[SISTEMA] Suspensao do Windows bloqueada...`.
 Ao parar, mostra `[SISTEMA] Suspensao do Windows normal outra vez.`
@@ -239,6 +248,50 @@ Se aparecer "Arranque falhou" ou "Falha ao iniciar": o programa já tenta
 "CPU (libx264)" sozinho. A consola mostra
 `O arranque com '...' falhou. A tentar 'CPU (libx264)'.`
 Se voltar a falhar, o problema é a captura; o erro exato fica na consola.
+
+### Se a ligação cair
+
+Se a internet falhar a meio da live, a app não termina logo. O topo muda para
+`● A RECONECTAR 1/3` e o rodapé mostra um aviso com a tentativa e a espera.
+O FFmpeg volta a ligar-se ao Facebook com a mesma Stream Key. Ao todo são 3
+tentativas: depois de 2, 5 e 10 segundos. O relógio continua a contar.
+
+- Se voltar, o topo fica `● EM DIRETO` e o rodapé mostra
+  `Ligação restabelecida. A transmissão continua.`.
+- Se as 3 tentativas falharem, a live para e o rodapé avisa que não foi
+  possível reconectar. A consola tem o erro do FFmpeg.
+- Para desistir antes, clique em "■ Parar Live" (ou F9). A app cancela as
+  tentativas que faltam.
+
+A gravação para ficheiro não tenta reconectar: um ficheiro local não perde a
+ligação.
+
+### Níveis e volumes
+
+A caixa "Níveis e volumes" mostra o microfone e o áudio do jogo/sistema em dB
+e numa barra. A leitura vem do Windows (pycaw). Se o dispositivo não for
+encontrado, aparece "sem leitura" e a app não inventa um zero.
+
+Durante a live, se uma fonte já tiver tido som e ficar muito baixa:
+
+- microfone: aviso ao fim de 10 segundos;
+- jogo/sistema: aviso ao fim de 15 segundos.
+
+O rodapé mostra o aviso e a barra fica laranja. O aviso só se repete se o som
+voltar e cair outra vez. Com o microfone mutado (F10), não há aviso de
+silêncio.
+
+### Mixer
+
+Cada canal tem um slider de volume, de 0% a 150%. Arraste durante a live e o
+som muda logo; o valor fica guardado no `config.json`. As barras mostram o
+som que sai para a live, já com o volume aplicado. O volume é aplicado
+dentro do FFmpeg, por isso não muda o volume do Windows nem o som que ouve
+nos auscultadores.
+
+O F10 silencia o microfone sem perder o volume escolhido: ao voltar, o
+microfone regressa ao mesmo valor. Se o FFmpeg não tiver `azmq`, o slider só
+conta no próximo início e a app avisa no rodapé.
 
 ## 6. Silenciar o microfone (F10)
 
