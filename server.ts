@@ -416,6 +416,9 @@ async function createAppServer(): Promise<void> {
     const posKey = String(cfg.webcam_position || 'Canto Inferior Direito');
     const [posX, posY] = WEBCAM_POSITIONS[posKey] || WEBCAM_POSITIONS['Canto Inferior Direito'];
     const webcamEnabled = Boolean(cfg.webcam_enabled) && Boolean(cfg.webcam_device);
+    const overlayEnabled = Boolean(cfg.overlay_enabled) && Boolean(cfg.overlay_name);
+    const overlayName = String(cfg.overlay_name || 'overlay.png');
+    const alertBottom = String(cfg.alert_position || '') === 'Fundo Centro';
     const mic = String(cfg.mic_device || '').trim();
     const desktop = String(cfg.desktop_device || '').trim();
     const outputMode = String(cfg.output_mode || 'live');
@@ -444,15 +447,26 @@ async function createAppServer(): Promise<void> {
       parts.push('-f', 'dshow', '-i', `"audio=${desktop}"`);
       idx++;
     }
+    let currentVideo = '[vbase]';
     if (webcamEnabled) {
+      const camW = Math.round(profile.width * (Number(cfg.webcam_scale) || 0.25));
+      const camH = Math.round((camW * 9) / 16);
       parts.push('-f', 'dshow', '-i', `"video=${String(cfg.webcam_device)}"`);
-      filters.push(`[${idx}:v]fps=${profile.fps},scale=320:180:flags=fast_bilinear,setsar=1[webcam]`);
-      filters.push(`[vbase][webcam]overlay=x=${posX}:y=${posY}:shortest=1:eof_action=repeat[vover]`);
+      filters.push(`[${idx}:v]fps=${profile.fps},scale=${camW}:${camH}:flags=fast_bilinear,setsar=1[webcam]`);
+      filters.push(`${currentVideo}[webcam]overlay=x=${posX}:y=${posY}:shortest=1:eof_action=repeat[vover]`);
+      currentVideo = '[vover]';
+      idx++;
+    }
+    if (overlayEnabled) {
+      parts.push('-i', `"${overlayName}"`);
+      filters.push(`[${idx}:v]scale=${profile.width}:${profile.height}:force_original_aspect_ratio=decrease[ovimg]`);
+      filters.push(`${currentVideo}[ovimg]overlay=0:0[vscene]`);
+      currentVideo = '[vscene]';
     }
 
-    const vIn = webcamEnabled ? '[vover]' : '[vbase]';
+    const yExpr = alertBottom ? 'h-text_h-48+700*not(text_h)' : '48-700*not(text_h)';
     filters.push(
-      `${vIn}drawtext=textfile='alerta_atual.txt':reload=1:fontsize=${profile.font}:fontcolor=white:box=1:boxcolor=0x111111@0.62:x=(w-text_w)/2:y=56-700*not(text_h)[vout]`,
+      `${currentVideo}drawtext=textfile='alerta_atual.txt':reload=1:fontsize=${profile.font}:fontcolor=white:box=1:boxcolor=0x111111@0.62:x=(w-text_w)/2:y=${yExpr}[vout]`,
     );
 
     parts.push('-filter_complex', `"${filters.join(';')}"`, '-map', '[vout]');

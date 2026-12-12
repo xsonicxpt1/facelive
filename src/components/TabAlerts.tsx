@@ -207,8 +207,46 @@ export function TabAlerts({
           <span className="text-sm text-white">Reproduzir som nos alertas</span>
         </label>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-[#d5d5dd] mb-1">
+              Posição no vídeo
+            </label>
+            <select
+              value={config.alert_position}
+              onChange={(e) =>
+                onChangeConfig('alert_position', e.target.value as 'Topo Centro' | 'Fundo Centro')
+              }
+              className="w-full bg-[#25252e] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#2f6fed]"
+            >
+              <option value="Topo Centro">Topo Centro</option>
+              <option value="Fundo Centro">Fundo Centro</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#d5d5dd] mb-1">
+              Cor da borda do banner
+            </label>
+            <div className="flex items-center gap-2">
+              {['#2f6fed', '#8a4bf0', '#1f9d55', '#e63946', '#ffb02e'].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onChangeConfig('alert_color', hex)}
+                  aria-label={`Cor ${hex}`}
+                  className={`w-6 h-6 rounded-md cursor-pointer border-2 transition-transform ${
+                    config.alert_color === hex ? 'border-white scale-110' : 'border-transparent'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
         <p className="text-[11px] text-[#9a9aa5]">
-          O banner aparece no topo do vídeo durante 5 segundos.
+          O banner aparece no vídeo durante 5 segundos.
         </p>
 
         <button

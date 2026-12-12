@@ -1,5 +1,5 @@
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
@@ -48,6 +48,20 @@ export const WEBCAM_POSITIONS = [
 export type WebcamPosition = (typeof WEBCAM_POSITIONS)[number];
 export const DEFAULT_POSITION: WebcamPosition = 'Canto Inferior Direito';
 
+export const OVERLAY_POSITIONS = [
+  'Ecrã Inteiro (Moldura)',
+  'Canto Superior Esquerdo',
+  'Canto Superior Direito',
+  'Canto Inferior Esquerdo',
+  'Canto Inferior Direito',
+  'Centro',
+] as const;
+export type OverlayPosition = (typeof OVERLAY_POSITIONS)[number];
+export const DEFAULT_OVERLAY_POSITION: OverlayPosition = 'Ecrã Inteiro (Moldura)';
+
+export const ALERT_POSITIONS = ['Topo Centro', 'Fundo Centro'] as const;
+export type AlertPosition = (typeof ALERT_POSITIONS)[number];
+
 export interface StreamerConfig {
   stream_key: string;
   mic_device: string;
@@ -57,6 +71,15 @@ export interface StreamerConfig {
   webcam_device: string;
   webcam_enabled: boolean;
   webcam_position: WebcamPosition;
+  webcam_scale: number;
+  webcam_mirror: boolean;
+  webcam_rounded: boolean;
+  overlay_enabled: boolean;
+  overlay_name: string;
+  overlay_data_url: string;
+  overlay_position: OverlayPosition;
+  overlay_scale: number;
+  overlay_opacity: number;
   resolution: string;
   encoder: string;
   output_mode: 'live' | 'file';
@@ -72,6 +95,8 @@ export interface StreamerConfig {
   alert_engagement: boolean;
   alert_sound: string;
   alert_sound_enabled: boolean;
+  alert_position: AlertPosition;
+  alert_color: string;
 }
 
 export const DEFAULT_CONFIG: StreamerConfig = {
@@ -83,6 +108,15 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   webcam_device: '',
   webcam_enabled: false,
   webcam_position: DEFAULT_POSITION,
+  webcam_scale: 0.25,
+  webcam_mirror: false,
+  webcam_rounded: true,
+  overlay_enabled: false,
+  overlay_name: '',
+  overlay_data_url: '',
+  overlay_position: DEFAULT_OVERLAY_POSITION,
+  overlay_scale: 0.25,
+  overlay_opacity: 1.0,
   resolution: DEFAULT_RESOLUTION,
   encoder: DEFAULT_ENCODER,
   output_mode: 'live',
@@ -98,6 +132,8 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   alert_engagement: true,
   alert_sound: '',
   alert_sound_enabled: true,
+  alert_position: 'Topo Centro',
+  alert_color: '#2f6fed',
 };
 
 export type LogLevel = 'info' | 'warning' | 'error';

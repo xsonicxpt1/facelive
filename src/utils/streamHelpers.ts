@@ -1,6 +1,7 @@
 import {
   DEFAULT_CONFIG,
   DEFAULT_ENCODER,
+  DEFAULT_OVERLAY_POSITION,
   DEFAULT_POSITION,
   DEFAULT_RESOLUTION,
   ENCODERS,
@@ -10,11 +11,15 @@ import {
   MAX_GAIN,
   MIN_UPLOAD_2500,
   MIN_UPLOAD_3500,
+  OVERLAY_POSITIONS,
   RESOLUTIONS,
   UPLOAD_LOW_RES,
   UPLOAD_TEST_BYTES,
   UPLOAD_TEST_TIMEOUT_MS,
   WEBCAM_POSITIONS,
+  ALERT_POSITIONS,
+  type AlertPosition,
+  type OverlayPosition,
   type StreamStats,
   type StreamerConfig,
   type WebcamPosition,
@@ -26,6 +31,12 @@ export function clampGain(val: unknown): number {
   const num = Number(val);
   if (!Number.isFinite(num)) return 1.0;
   return Math.max(0.0, Math.min(MAX_GAIN, Math.round(num * 100) / 100));
+}
+
+function clampRange(val: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num * 100) / 100));
 }
 
 export function loadConfig(): StreamerConfig {
@@ -50,8 +61,17 @@ export function loadConfig(): StreamerConfig {
     if (!WEBCAM_POSITIONS.includes(base.webcam_position as WebcamPosition)) {
       base.webcam_position = DEFAULT_POSITION;
     }
+    if (!OVERLAY_POSITIONS.includes(base.overlay_position as OverlayPosition)) {
+      base.overlay_position = DEFAULT_OVERLAY_POSITION;
+    }
+    if (!ALERT_POSITIONS.includes(base.alert_position as AlertPosition)) {
+      base.alert_position = 'Topo Centro';
+    }
     base.mic_volume = clampGain(base.mic_volume);
     base.game_volume = clampGain(base.game_volume);
+    base.webcam_scale = clampRange(base.webcam_scale, 0.12, 0.45, 0.25);
+    base.overlay_scale = clampRange(base.overlay_scale, 0.08, 1.0, 0.25);
+    base.overlay_opacity = clampRange(base.overlay_opacity, 0.1, 1.0, 1.0);
   } catch {
     return base;
   }

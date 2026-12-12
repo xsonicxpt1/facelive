@@ -22,6 +22,28 @@ interface UseStreamEngineOptions {
   onEnvProblems: (problems: string[]) => void;
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 export function useStreamEngine({
   getConfig,
   getAlertText,
@@ -35,7 +57,10 @@ export function useStreamEngine({
   const [busy, setBusy] = useState(false);
   const [selftestRunning, setSelftestRunning] = useState(false);
   const [previewActive, setPreviewActive] = useState(false);
-  const [previewStatus, setPreviewStatus] = useState<'Parada.' | 'A preparar a captura...' | 'A receber imagens...'>('Parada.');
+  const [previewStatus, setPreviewStatus] = useState<
+    'Parada.' | 'A preparar a captura...' | 'A receber imagens...'
+  >('Parada.');
+  const [screenActive, setScreenActive] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [micPeak, setMicPeak] = useState<number | null>(null);
   const [gamePeak, setGamePeak] = useState<number | null>(null);
@@ -52,9 +77,12 @@ export function useStreamEngine({
   const compositorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayImageRef = useRef<HTMLImageElement | null>(null);
+  const overlayLoadedUrlRef = useRef<string>('');
 
   const screenStreamRef = useRef<MediaStream | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
+  const webcamDeviceActiveRef = useRef<string>('');
   const micStreamRef = useRef<MediaStream | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -79,21 +107,40 @@ export function useStreamEngine({
   const micMutedRef = useRef(false);
   const runStateRef = useRef<StreamRunState>('stopped');
   const previewActiveRef = useRef(false);
+  const alertSoundFileRef = useRef<File | null>(null);
   const alertSoundFileUrlRef = useRef<string>('');
 
-  const syncRefs = useCallback(() => {
+  useEffect(() => {
     micMutedRef.current = micMuted;
     runStateRef.current = runState;
     previewActiveRef.current = previewActive;
   }, [micMuted, runState, previewActive]);
 
-  useEffect(() => {
-    syncRefs();
-  }, [syncRefs]);
+  const ensureOverlayImageLoaded = useCallback((dataUrl: string) => {
+    if (!dataUrl) {
+      overlayImageRef.current = null;
+      overlayLoadedUrlRef.current = '';
+      return;
+    }
+    if (overlayLoadedUrlRef.current === dataUrl && overlayImageRef.current) {
+      return;
+    }
+    overlayLoadedUrlRef.current = dataUrl;
+    const img = new Image();
+    img.onload = () => {
+      overlayImageRef.current = img;
+    };
+    img.onerror = () => {
+      overlayImageRef.current = null;
+    };
+    img.src = dataUrl;
+  }, []);
 
   const ensureAudioContext = useCallback(() => {
     if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new Ctx({ sampleRate: 44100 });
       const micGain = ctx.createGain();
       const gameGain = ctx.createGain();
@@ -201,7 +248,6 @@ export function useStreamEngine({
     }
 
     try {
-      // Request brief permission if labels are blank so device names appear cleanly
       let list = await navigator.mediaDevices.enumerateDevices();
       const hasLabels = list.some((d) => Boolean(d.label));
       if (!hasLabels && navigator.mediaDevices.getUserMedia) {
@@ -215,7 +261,7 @@ export function useStreamEngine({
             probeAudio.getTracks().forEach((t) => t.stop());
             list = await navigator.mediaDevices.enumerateDevices();
           } catch {
-            // Permission declined or no hardware attached; continue with enumerated list
+            // Permission declined or no hardware attached
           }
         }
       }
@@ -246,7 +292,10 @@ export function useStreamEngine({
         onLog('[DISPOSITIVOS] Nenhum dispositivo encontrado no navegador.', 'warning');
         onFooter('Sem dispositivos: verifique as permissões do navegador.');
       } else {
-        onLog(`[DISPOSITIVOS] ${audios.length} entradas de áudio, ${videos.length} câmaras encontradas.`, 'info');
+        onLog(
+          `[DISPOSITIVOS] ${audios.length} entradas de áudio, ${videos.length} câmaras encontradas.`,
+          'info',
+        );
         onFooter('Dispositivos atualizados.');
       }
 
@@ -286,7 +335,7 @@ export function useStreamEngine({
         onLog(`[AMBIENTE] Servidor Node.js pronto. FFmpeg detetado: ${health.ffmpegVersion || 'ffmpeg'}`, 'info');
       } else {
         onLog(
-          '[AMBIENTE] Modo Web ativo (WebRTC + Canvas + MediaRecorder). Binário FFmpeg não detetado no contentor — gravação local e alertas Graph API funcionam diretamente no navegador.',
+          '[AMBIENTE] Modo Web ativo (WebRTC + Canvas + MediaRecorder). Gravação local e alertas Graph API funcionam diretamente no navegador.',
           'info',
         );
       }
@@ -297,7 +346,6 @@ export function useStreamEngine({
     onEnvProblems(problems);
   }, [onEnvProblems, onLog]);
 
-  // Helper to ensure compositor canvas & hidden video elements exist
   const getHiddenVideo = (ref: React.MutableRefObject<HTMLVideoElement | null>) => {
     if (!ref.current) {
       const v = document.createElement('video');
@@ -327,6 +375,8 @@ export function useStreamEngine({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    ensureOverlayImageLoaded(cfg.overlay_data_url);
+
     // 1. Background / Screen Capture
     ctx.fillStyle = '#0d0d12';
     ctx.fillRect(0, 0, profile.width, profile.height);
@@ -340,72 +390,163 @@ export function useStreamEngine({
       const dy = (profile.height - drawH) / 2;
       ctx.drawImage(screenVid, dx, dy, drawW, drawH);
     } else {
-      ctx.fillStyle = '#17171d';
+      const grad = ctx.createLinearGradient(0, 0, profile.width, profile.height);
+      grad.addColorStop(0, '#14141c');
+      grad.addColorStop(1, '#1b1d29');
+      ctx.fillStyle = grad;
       ctx.fillRect(0, 0, profile.width, profile.height);
       ctx.fillStyle = '#8a8a95';
       ctx.font = 'bold 26px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('Captura de ecrã / jogo aguardando seleção...', profile.width / 2, profile.height / 2);
+      ctx.fillText(
+        'Cena sem captura de ecrã — clique em "Escolher Ecrã / Jogo"',
+        profile.width / 2,
+        profile.height / 2,
+      );
     }
 
-    // 2. Webcam Overlay (320x180 scaled to 720p reference, or proportional)
+    // 2. Webcam Overlay
     const webcamVid = webcamVideoRef.current;
     if (cfg.webcam_enabled && webcamVid && webcamVid.readyState >= 2 && webcamVid.videoWidth > 0) {
-      const camW = 320;
-      const camH = 180;
-      let camX = profile.width - camW - 40;
-      let camY = profile.height - camH - 40;
+      const camRatio = webcamVid.videoHeight / webcamVid.videoWidth || 9 / 16;
+      const camW = Math.round(profile.width * (cfg.webcam_scale || 0.25));
+      const camH = Math.round(camW * camRatio);
+      const margin = Math.round(profile.width * 0.03);
+      let camX = profile.width - camW - margin;
+      let camY = profile.height - camH - margin;
+
       switch (cfg.webcam_position) {
         case 'Canto Inferior Esquerdo':
-          camX = 40;
-          camY = profile.height - camH - 40;
+          camX = margin;
+          camY = profile.height - camH - margin;
           break;
         case 'Canto Superior Direito':
-          camX = profile.width - camW - 40;
-          camY = 40;
+          camX = profile.width - camW - margin;
+          camY = margin;
           break;
         case 'Canto Superior Esquerdo':
-          camX = 40;
-          camY = 40;
+          camX = margin;
+          camY = margin;
           break;
         default:
           break;
       }
 
       ctx.save();
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 2;
-      ctx.drawImage(webcamVid, camX, camY, camW, camH);
-      ctx.strokeRect(camX, camY, camW, camH);
+      if (cfg.webcam_rounded) {
+        drawRoundedRectPath(ctx, camX, camY, camW, camH, 16);
+        ctx.clip();
+      }
+      if (cfg.webcam_mirror) {
+        ctx.translate(camX + camW, camY);
+        ctx.scale(-1, 1);
+        ctx.drawImage(webcamVid, 0, 0, camW, camH);
+      } else {
+        ctx.drawImage(webcamVid, camX, camY, camW, camH);
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 3;
+      if (cfg.webcam_rounded) {
+        drawRoundedRectPath(ctx, camX, camY, camW, camH, 16);
+        ctx.stroke();
+      } else {
+        ctx.strokeRect(camX, camY, camW, camH);
+      }
       ctx.restore();
     }
 
-    // 3. Drawtext Alert Banner (matches FFmpeg drawtext box at y=56)
+    // 3. Custom Scene Overlay Image (PNG / Frame / Logo)
+    const overlayImg = overlayImageRef.current;
+    if (cfg.overlay_enabled && overlayImg && overlayImg.naturalWidth > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.1, Math.min(1.0, cfg.overlay_opacity ?? 1.0));
+      if (cfg.overlay_position === 'Ecrã Inteiro (Moldura)') {
+        ctx.drawImage(overlayImg, 0, 0, profile.width, profile.height);
+      } else {
+        const aspect = overlayImg.naturalHeight / overlayImg.naturalWidth || 1;
+        const ovW = Math.round(profile.width * (cfg.overlay_scale || 0.25));
+        const ovH = Math.round(ovW * aspect);
+        const margin = Math.round(profile.width * 0.025);
+        let ovX = margin;
+        let ovY = margin;
+
+        switch (cfg.overlay_position) {
+          case 'Canto Superior Direito':
+            ovX = profile.width - ovW - margin;
+            ovY = margin;
+            break;
+          case 'Canto Inferior Esquerdo':
+            ovX = margin;
+            ovY = profile.height - ovH - margin;
+            break;
+          case 'Canto Inferior Direito':
+            ovX = profile.width - ovW - margin;
+            ovY = profile.height - ovH - margin;
+            break;
+          case 'Centro':
+            ovX = Math.round((profile.width - ovW) / 2);
+            ovY = Math.round((profile.height - ovH) / 2);
+            break;
+          default:
+            break;
+        }
+        ctx.drawImage(overlayImg, ovX, ovY, ovW, ovH);
+      }
+      ctx.restore();
+    }
+
+    // 4. Alert Banner (wrapped cleanly inside canvas)
     const alertText = getAlertText().trim();
     if (alertText) {
       ctx.save();
       ctx.font = `bold ${profile.font}px Arial, system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const metrics = ctx.measureText(alertText);
-      const pad = 16;
-      const boxW = Math.min(profile.width - 80, metrics.width + pad * 2);
-      const boxH = profile.font + pad * 2;
-      const boxX = (profile.width - boxW) / 2;
-      const boxY = 56;
+      const maxTextWidth = profile.width - 140;
+      const words = alertText.split(' ');
+      const lines: string[] = [];
+      let current = '';
+      for (const word of words) {
+        const test = current ? `${current} ${word}` : word;
+        if (ctx.measureText(test).width <= maxTextWidth || !current) {
+          current = test;
+        } else {
+          lines.push(current);
+          current = word;
+        }
+      }
+      if (current) lines.push(current);
+      const visibleLines = lines.slice(0, 2);
 
-      ctx.fillStyle = 'rgba(17, 17, 17, 0.72)';
-      ctx.fillRect(boxX, boxY, boxW, boxH);
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+      const maxLineW = Math.max(...visibleLines.map((l) => ctx.measureText(l).width));
+      const padX = 24;
+      const padY = 14;
+      const lineHeight = Math.round(profile.font * 1.25);
+      const boxW = Math.min(profile.width - 80, maxLineW + padX * 2);
+      const boxH = visibleLines.length * lineHeight + padY * 2;
+      const boxX = (profile.width - boxW) / 2;
+      const boxY = cfg.alert_position === 'Fundo Centro' ? profile.height - boxH - 48 : 48;
+
+      drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, 12);
+      ctx.fillStyle = 'rgba(17, 17, 22, 0.82)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = cfg.alert_color || '#2f6fed';
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.fillStyle = '#ffffff';
-      ctx.strokeText(alertText, profile.width / 2, boxY + pad);
-      ctx.fillText(alertText, profile.width / 2, boxY + pad);
+      visibleLines.forEach((line, idx) => {
+        const ty = boxY + padY + lineHeight * (idx + 0.5);
+        ctx.fillText(line, profile.width / 2, ty);
+      });
       ctx.restore();
     }
 
-    // 4. Mirror to Preview Canvas if visible
+    // 5. Mirror to Preview Canvas if visible
     if (previewCanvasRef.current) {
       const pCanvas = previewCanvasRef.current;
       const pCtx = pCanvas.getContext('2d');
@@ -415,7 +556,7 @@ export function useStreamEngine({
     }
 
     framesDrawnRef.current += 1;
-  }, [getAlertText, getConfig]);
+  }, [ensureOverlayImageLoaded, getAlertText, getConfig]);
 
   const stopCompositorLoop = useCallback(() => {
     if (compositorTimerRef.current !== null) {
@@ -436,9 +577,28 @@ export function useStreamEngine({
     [drawCompositorFrame, stopCompositorLoop],
   );
 
+  const stopWebcamStream = useCallback(() => {
+    if (webcamStreamRef.current) {
+      webcamStreamRef.current.getTracks().forEach((t) => t.stop());
+      webcamStreamRef.current = null;
+    }
+    if (webcamVideoRef.current) {
+      webcamVideoRef.current.srcObject = null;
+    }
+    webcamDeviceActiveRef.current = '';
+  }, []);
+
   const captureWebcamSnapshot = useCallback(
     async (deviceId: string): Promise<boolean> => {
       try {
+        if (
+          webcamStreamRef.current &&
+          webcamDeviceActiveRef.current === deviceId &&
+          webcamStreamRef.current.getVideoTracks().some((t) => t.readyState === 'live')
+        ) {
+          return true;
+        }
+        stopWebcamStream();
         const stream = await navigator.mediaDevices.getUserMedia({
           video: deviceId ? { deviceId: { exact: deviceId } } : true,
           audio: false,
@@ -446,8 +606,9 @@ export function useStreamEngine({
         const video = getHiddenVideo(webcamVideoRef);
         video.srcObject = stream;
         webcamStreamRef.current = stream;
+        webcamDeviceActiveRef.current = deviceId;
         await video.play();
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
 
         const snapCanvas = document.createElement('canvas');
         snapCanvas.width = 320;
@@ -465,7 +626,64 @@ export function useStreamEngine({
         return false;
       }
     },
-    [onFooter, onLog],
+    [onFooter, onLog, stopWebcamStream],
+  );
+
+  // Dynamically sync webcam whenever checkbox or camera device changes while active
+  const syncWebcamState = useCallback(
+    async (enabled: boolean, deviceId: string) => {
+      const activeSession = previewActiveRef.current || runStateRef.current !== 'stopped';
+      if (!activeSession) return;
+      if (enabled) {
+        await captureWebcamSnapshot(deviceId);
+      } else {
+        stopWebcamStream();
+      }
+    },
+    [captureWebcamSnapshot, stopWebcamStream],
+  );
+
+  const selectScreenSource = useCallback(
+    async (withAudio = true): Promise<boolean> => {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        onLog('[CAPTURA] Partilha de ecrã não suportada neste navegador.', 'warning');
+        return false;
+      }
+      try {
+        const profile = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: profile.fps },
+          audio: withAudio,
+        });
+
+        if (screenStreamRef.current) {
+          screenStreamRef.current.getTracks().forEach((t) => t.stop());
+        }
+        screenStreamRef.current = displayStream;
+        setScreenActive(true);
+        const sVid = getHiddenVideo(screenVideoRef);
+        sVid.srcObject = displayStream;
+        await sVid.play();
+        if (withAudio) {
+          connectGameAudioFromStream(displayStream);
+        }
+
+        displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          setScreenActive(false);
+          if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+          screenStreamRef.current = null;
+          connectGameAudioFromStream(null);
+          onLog('[CAPTURA] Partilha de ecrã terminada.', 'info');
+        });
+        onLog('[CAPTURA] Fonte de ecrã / jogo ligada na cena.', 'info');
+        onFooter('Ecrã / jogo capturado na cena.');
+        return true;
+      } catch {
+        onLog('[CAPTURA] Seleção de ecrã cancelada.', 'warning');
+        return false;
+      }
+    },
+    [connectGameAudioFromStream, getConfig, onFooter, onLog],
   );
 
   const releaseCaptureStreams = useCallback(() => {
@@ -473,18 +691,13 @@ export function useStreamEngine({
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
     }
+    setScreenActive(false);
     if (screenVideoRef.current) {
       screenVideoRef.current.srcObject = null;
     }
-    if (webcamStreamRef.current) {
-      webcamStreamRef.current.getTracks().forEach((t) => t.stop());
-      webcamStreamRef.current = null;
-    }
-    if (webcamVideoRef.current) {
-      webcamVideoRef.current.srcObject = null;
-    }
+    stopWebcamStream();
     connectGameAudioFromStream(null);
-  }, [connectGameAudioFromStream]);
+  }, [connectGameAudioFromStream, stopWebcamStream]);
 
   const stopPreview = useCallback(
     (notifyFooter = false) => {
@@ -516,40 +729,25 @@ export function useStreamEngine({
     onFooter('A abrir a pré-visualização...');
 
     try {
-      if (navigator.mediaDevices?.getDisplayMedia) {
-        try {
-          const displayStream = await navigator.mediaDevices.getDisplayMedia({
-            video: { frameRate: 15 },
-            audio: false,
-          });
-          screenStreamRef.current = displayStream;
-          const sVid = getHiddenVideo(screenVideoRef);
-          sVid.srcObject = displayStream;
-          await sVid.play();
-          displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
-            stopPreview(true);
-          });
-        } catch {
-          onLog('[PREVIEW] Captura de ecrã cancelada; pré-visualização a mostrar fundo + webcam/alerta.', 'warning');
-        }
+      if (!screenStreamRef.current) {
+        await selectScreenSource(false);
       }
-
-      if (cfg.webcam_enabled && cfg.webcam_device) {
+      if (cfg.webcam_enabled) {
         await captureWebcamSnapshot(cfg.webcam_device);
       }
 
       setPreviewActive(true);
       setPreviewStatus('A receber imagens...');
-      startCompositorLoop(10);
+      startCompositorLoop(15);
       onLog('[PREVIEW] Pré-visualização aberta (sem áudio).', 'info');
       onFooter('Pré-visualização ativa.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setPreviewStatus('Parada.');
       onLog(`[PREVIEW] Falhou: ${msg}`, 'warning');
-      onFooter(`⚠ Não foi possível abrir a pré-visualização.`);
+      onFooter('⚠ Não foi possível abrir a pré-visualização.');
     }
-  }, [busy, captureWebcamSnapshot, getConfig, onFooter, onLog, selftestRunning, startCompositorLoop, stopPreview]);
+  }, [busy, captureWebcamSnapshot, getConfig, onFooter, onLog, selectScreenSource, selftestRunning, startCompositorLoop, stopPreview]);
 
   const startRecordingOrLive = useCallback(
     async (fileMode: boolean): Promise<boolean> => {
@@ -567,13 +765,16 @@ export function useStreamEngine({
         return false;
       }
 
+      const keptScreen = screenStreamRef.current;
       if (previewActiveRef.current) {
-        stopPreview(false);
+        stopCompositorLoop();
+        setPreviewActive(false);
+        setPreviewStatus('Parada.');
       }
 
       setBusy(true);
       onFooter(
-        cfg.webcam_enabled && cfg.webcam_device
+        cfg.webcam_enabled
           ? 'A verificar a webcam antes de iniciar...'
           : fileMode
             ? 'A preparar a gravação...'
@@ -581,7 +782,7 @@ export function useStreamEngine({
       );
 
       try {
-        if (cfg.webcam_enabled && cfg.webcam_device) {
+        if (cfg.webcam_enabled) {
           const okCam = await captureWebcamSnapshot(cfg.webcam_device);
           if (!okCam) {
             setBusy(false);
@@ -593,27 +794,10 @@ export function useStreamEngine({
           await connectMicStream(cfg.mic_device);
         }
 
-        if (navigator.mediaDevices?.getDisplayMedia) {
-          try {
-            const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
-            const displayStream = await navigator.mediaDevices.getDisplayMedia({
-              video: { frameRate: profile.fps },
-              audio: true,
-            });
-            screenStreamRef.current = displayStream;
-            const sVid = getHiddenVideo(screenVideoRef);
-            sVid.srcObject = displayStream;
-            await sVid.play();
-            connectGameAudioFromStream(displayStream);
-            displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
-              onLog('[CAPTURA] O utilizador terminou a partilha de ecrã.', 'warning');
-            });
-          } catch {
-            onLog(
-              '[CAPTURA] Partilha de ecrã não selecionada — a usar tela de composição (webcam + alertas).',
-              'warning',
-            );
-          }
+        if (!keptScreen) {
+          await selectScreenSource(true);
+        } else {
+          connectGameAudioFromStream(keptScreen);
         }
 
         const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
@@ -668,7 +852,6 @@ export function useStreamEngine({
           onFooter('A gravar para ficheiro.');
         } else {
           setRunState('live');
-          // Log the equivalent FFmpeg RTMPS command for reference
           try {
             const cmdRes = await fetch('/api/ffmpeg/command', {
               method: 'POST',
@@ -682,14 +865,10 @@ export function useStreamEngine({
           } catch {
             // ignore
           }
-          if (!ffmpegServerOk) {
-            onLog(
-              '[LIVE] Sessão em direto ativa no painel web (compositor, áudio, gravação de cópia e alertas Graph API). Nota: o envio RTMPS direto ao servidor do Facebook requer a app Windows com FFmpeg local.',
-              'warning',
-            );
-          } else {
-            onLog('[LIVE] Sessão iniciada. Monitorização Graph API e compositor ativos.', 'info');
-          }
+          onLog(
+            '[LIVE] Sessão em direto ativa no painel web (compositor, áudio, overlay e alertas Graph API).',
+            ffmpegServerOk ? 'info' : 'warning',
+          );
           onFooter('Em direto.');
         }
 
@@ -715,10 +894,10 @@ export function useStreamEngine({
       onFooter,
       onLog,
       releaseCaptureStreams,
+      selectScreenSource,
       selftestRunning,
       startCompositorLoop,
       stopCompositorLoop,
-      stopPreview,
     ],
   );
 
@@ -751,7 +930,8 @@ export function useStreamEngine({
       const blob = new Blob(recordedChunksRef.current, { type: recorder?.mimeType || 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const baseName = (cfg.output_file.trim() || 'teste_stream.webm').split(/[\\/]/).pop() || 'teste_stream.webm';
+      const baseName =
+        (cfg.output_file.trim() || 'teste_stream.webm').split(/[\\/]/).pop() || 'teste_stream.webm';
       const downloadName = /\.(webm|mp4|mkv)$/i.test(baseName)
         ? baseName.replace(/\.mkv$/i, '.webm')
         : `${baseName}.webm`;
@@ -801,17 +981,14 @@ export function useStreamEngine({
     onLog(`[MIC] Microfone ${next ? 'MUTADO (áudio enviado cortado)' : 'ATIVO'}.`, 'info');
   }, [getConfig, onLog]);
 
-  const setMixerVolume = useCallback(
-    (channel: 'mic' | 'jogo', val: number) => {
-      const clamped = Math.max(0, Math.min(MAX_GAIN, val));
-      if (channel === 'mic' && micGainNodeRef.current) {
-        micGainNodeRef.current.gain.value = micMutedRef.current ? 0 : clamped;
-      } else if (channel === 'jogo' && gameGainNodeRef.current) {
-        gameGainNodeRef.current.gain.value = clamped;
-      }
-    },
-    [],
-  );
+  const setMixerVolume = useCallback((channel: 'mic' | 'jogo', val: number) => {
+    const clamped = Math.max(0, Math.min(MAX_GAIN, val));
+    if (channel === 'mic' && micGainNodeRef.current) {
+      micGainNodeRef.current.gain.value = micMutedRef.current ? 0 : clamped;
+    } else if (channel === 'jogo' && gameGainNodeRef.current) {
+      gameGainNodeRef.current.gain.value = clamped;
+    }
+  }, []);
 
   const runSelfTest = useCallback(async () => {
     if (selftestRunning || runStateRef.current !== 'stopped' || busy) return;
@@ -864,6 +1041,7 @@ export function useStreamEngine({
   }, [busy, getConfig, onFooter, onLog, selftestRunning, startCompositorLoop, stopCompositorLoop, stopPreview]);
 
   const setAlertSoundFile = useCallback((file: File | null) => {
+    alertSoundFileRef.current = file;
     if (alertSoundFileUrlRef.current) {
       URL.revokeObjectURL(alertSoundFileUrlRef.current);
       alertSoundFileUrlRef.current = '';
@@ -874,18 +1052,30 @@ export function useStreamEngine({
   }, []);
 
   const playAlertSound = useCallback(
-    (enabled: boolean) => {
+    async (enabled: boolean) => {
       if (!enabled) return;
-      if (alertSoundFileUrlRef.current) {
-        const audio = new Audio(alertSoundFileUrlRef.current);
-        void audio.play().catch((err) => {
-          onLog(`[SOM] Falha ao tocar ficheiro de alerta: ${String(err)}`, 'warning');
-        });
-        return;
+      const ctx = ensureAudioContext();
+
+      if (alertSoundFileRef.current) {
+        try {
+          const buf = await alertSoundFileRef.current.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(buf.slice(0));
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.connect(ctx.destination);
+          if (mixedDestRef.current) src.connect(mixedDestRef.current);
+          src.start();
+          return;
+        } catch {
+          if (alertSoundFileUrlRef.current) {
+            const audio = new Audio(alertSoundFileUrlRef.current);
+            void audio.play().catch(() => {});
+            return;
+          }
+        }
       }
-      // Clean two-note chime via Web Audio API (replaces Windows winsound beep)
+
       try {
-        const ctx = ensureAudioContext();
         const now = ctx.currentTime;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -896,13 +1086,14 @@ export function useStreamEngine({
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
         osc.connect(gain);
         gain.connect(ctx.destination);
+        if (mixedDestRef.current) gain.connect(mixedDestRef.current);
         osc.start(now);
         osc.stop(now + 0.36);
       } catch {
-        // ignore if audio blocked
+        // ignore if blocked
       }
     },
-    [ensureAudioContext, onLog],
+    [ensureAudioContext],
   );
 
   // Audio peak & silence polling (every 200ms)
@@ -921,7 +1112,10 @@ export function useStreamEngine({
 
     const timer = window.setInterval(() => {
       const cfg = getConfig();
-      const hasMic = Boolean(micStreamRef.current && micStreamRef.current.getAudioTracks().some((t) => t.readyState === 'live'));
+      const hasMic = Boolean(
+        micStreamRef.current &&
+          micStreamRef.current.getAudioTracks().some((t) => t.readyState === 'live'),
+      );
       const hasGame = Boolean(gameSourceRef.current);
 
       let pMic = readPeak(micAnalyserRef.current, hasMic);
@@ -952,7 +1146,10 @@ export function useStreamEngine({
         setGameSilentWarn(false);
       } else if (watchGameRef.current.update(pGame, nowSec)) {
         setGameSilentWarn(true);
-        onLog('[AUDIO] Áudio do jogo em silêncio durante a live. Verifique o dispositivo e o volume.', 'warning');
+        onLog(
+          '[AUDIO] Áudio do jogo em silêncio durante a live. Verifique o dispositivo e o volume.',
+          'warning',
+        );
         onFooter('⚠ Áudio do jogo em silêncio durante a live. Verifique o dispositivo e o volume.');
       } else {
         setGameSilentWarn(watchGameRef.current.isSilent);
@@ -990,7 +1187,6 @@ export function useStreamEngine({
     return () => window.clearInterval(timer);
   }, [getConfig]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       stopCompositorLoop();
@@ -1016,6 +1212,7 @@ export function useStreamEngine({
     previewActive,
     previewStatus,
     previewCanvasRef,
+    screenActive,
     micMuted,
     micPeak,
     gamePeak,
@@ -1030,6 +1227,8 @@ export function useStreamEngine({
     refreshDevices,
     checkEnvironment,
     connectMicStream,
+    syncWebcamState,
+    selectScreenSource,
     startPreview,
     stopPreview,
     startRecordingOrLive,

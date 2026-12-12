@@ -1,11 +1,27 @@
-import { useState } from 'react';
-import { Eye, EyeOff, FolderOpen, RefreshCw, FlaskConical, Wifi, Play, Circle, Square, Mic } from 'lucide-react';
+import { useRef, useState } from 'react';
+import {
+  Eye,
+  EyeOff,
+  FolderOpen,
+  RefreshCw,
+  FlaskConical,
+  Wifi,
+  Play,
+  Circle,
+  Square,
+  Mic,
+  Monitor,
+  Image as ImageIcon,
+  Trash2,
+} from 'lucide-react';
 import {
   ENCODERS,
   MAX_GAIN,
+  OVERLAY_POSITIONS,
   RESOLUTIONS,
   WEBCAM_POSITIONS,
   type MediaDeviceOption,
+  type OverlayPosition,
   type StreamRunState,
   type StreamerConfig,
   type WebcamPosition,
@@ -21,6 +37,10 @@ interface TabStreamProps {
   videoDevices: MediaDeviceOption[];
   onRefreshDevices: () => void;
   onMicDeviceSelected: (deviceId: string) => void;
+  onWebcamChanged: (enabled: boolean, deviceId: string) => void;
+  onSelectScreen: () => void;
+  screenActive: boolean;
+  onOverlayFilePicked: (file: File | null) => void;
   runState: StreamRunState;
   busy: boolean;
   selftestRunning: boolean;
@@ -50,6 +70,10 @@ export function TabStream({
   videoDevices,
   onRefreshDevices,
   onMicDeviceSelected,
+  onWebcamChanged,
+  onSelectScreen,
+  screenActive,
+  onOverlayFilePicked,
   runState,
   busy,
   selftestRunning,
@@ -70,6 +94,7 @@ export function TabStream({
   encoderInUse,
 }: TabStreamProps) {
   const [showKey, setShowKey] = useState(false);
+  const overlayInputRef = useRef<HTMLInputElement | null>(null);
 
   const isRunning = runState !== 'stopped';
   const controlsDisabled = isRunning || selftestRunning || busy;
@@ -85,8 +110,8 @@ export function TabStream({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
-      {/* Coluna esquerda: Stream Key e Dispositivos */}
-      <div className="overflow-y-auto pr-1 space-y-3">
+      {/* Coluna esquerda: Stream Key, Dispositivos e Overlays na Cena */}
+      <div className="overflow-y-auto pr-1 space-y-3.5">
         <div>
           <label className="block text-sm font-bold text-white mb-1">
             Stream Key do Facebook
@@ -127,8 +152,30 @@ export function TabStream({
           </div>
         </div>
 
+        {/* Fonte de Ecrã / Jogo */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">Captura de Ecrã / Jogo</span>
+            <span
+              className={`text-xs font-bold ${
+                screenActive ? 'text-[#38d17a]' : 'text-[#8a8a95]'
+              }`}
+            >
+              {screenActive ? '● ATIVA' : '● SEM ECRÃ'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onSelectScreen}
+            className="w-full py-2 px-3 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <Monitor className="w-4 h-4" />
+            <span>{screenActive ? 'Trocar Ecrã / Janela do Jogo' : 'Escolher Ecrã / Jogo'}</span>
+          </button>
+        </div>
+
         {/* Microfone */}
-        <div className="pt-1">
+        <div>
           <label className="block text-sm font-bold text-white mb-1">Microfone</label>
           <select
             value={config.mic_device}
@@ -168,17 +215,37 @@ export function TabStream({
             ))}
           </select>
           <p className="text-[11px] text-[#9a9aa5] leading-relaxed mt-1">
-            Nota: no navegador, o áudio do jogo/sistema é capturado ao partilhar o ecrã ou separador
-            (marque &ldquo;Partilhar áudio&rdquo; na janela do navegador).
+            Marque &ldquo;Partilhar áudio&rdquo; na janela do navegador ao escolher o ecrã ou
+            separador do jogo.
           </p>
         </div>
 
-        {/* Webcam */}
-        <div>
-          <label className="block text-sm font-bold text-white mb-1">Webcam</label>
+        {/* Webcam na Cena */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">Webcam na Cena</span>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={config.webcam_enabled}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  onChangeConfig('webcam_enabled', enabled);
+                  onWebcamChanged(enabled, config.webcam_device);
+                }}
+                className="w-4 h-4 accent-[#2f6fed] rounded cursor-pointer"
+              />
+              <span className="text-xs font-medium text-white">Ativar</span>
+            </label>
+          </div>
+
           <select
             value={config.webcam_device}
-            onChange={(e) => onChangeConfig('webcam_device', e.target.value)}
+            onChange={(e) => {
+              const devId = e.target.value;
+              onChangeConfig('webcam_device', devId);
+              onWebcamChanged(config.webcam_enabled, devId);
+            }}
             className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
           >
             <option value="">(nenhuma)</option>
@@ -189,33 +256,182 @@ export function TabStream({
             ))}
           </select>
 
-          <label className="inline-flex items-center gap-2 mt-2.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={config.webcam_enabled}
-              onChange={(e) => onChangeConfig('webcam_enabled', e.target.checked)}
-              className="w-4 h-4 accent-[#2f6fed] rounded cursor-pointer"
-            />
-            <span className="text-sm text-white">Ativar Webcam</span>
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] text-[#9a9aa5] mb-1">Posição</label>
+              <select
+                value={config.webcam_position}
+                onChange={(e) =>
+                  onChangeConfig('webcam_position', e.target.value as WebcamPosition)
+                }
+                className="w-full bg-[#25252e] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#2f6fed]"
+              >
+                {WEBCAM_POSITIONS.map((pos) => (
+                  <option key={pos} value={pos}>
+                    {pos}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-[11px] text-[#9a9aa5] mb-1">
+                <span>Tamanho</span>
+                <span className="tabular-nums">{Math.round(config.webcam_scale * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.12}
+                max={0.45}
+                step={0.01}
+                value={config.webcam_scale}
+                onChange={(e) => onChangeConfig('webcam_scale', parseFloat(e.target.value))}
+                className="w-full accent-[#2f6fed] h-1.5 cursor-pointer mt-2"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-4 pt-0.5">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-xs text-[#d5d5dd]">
+              <input
+                type="checkbox"
+                checked={config.webcam_mirror}
+                onChange={(e) => onChangeConfig('webcam_mirror', e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+              />
+              <span>Espelhar</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-xs text-[#d5d5dd]">
+              <input
+                type="checkbox"
+                checked={config.webcam_rounded}
+                onChange={(e) => onChangeConfig('webcam_rounded', e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+              />
+              <span>Cantos arredondados</span>
+            </label>
+          </div>
         </div>
 
-        {/* Posição da webcam */}
-        <div>
-          <label className="block text-xs font-medium text-[#d5d5dd] mb-1">
-            Posição da webcam no ecrã
-          </label>
-          <select
-            value={config.webcam_position}
-            onChange={(e) => onChangeConfig('webcam_position', e.target.value as WebcamPosition)}
-            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
-          >
-            {WEBCAM_POSITIONS.map((pos) => (
-              <option key={pos} value={pos}>
-                {pos}
-              </option>
-            ))}
-          </select>
+        {/* Overlay Personalizado na Cena (PNG / Moldura / Logo) */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">Overlay na Cena (PNG / Moldura)</span>
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={config.overlay_enabled}
+                onChange={(e) => onChangeConfig('overlay_enabled', e.target.checked)}
+                className="w-4 h-4 accent-[#2f6fed] rounded cursor-pointer"
+              />
+              <span className="text-xs font-medium text-white">Ativar</span>
+            </label>
+          </div>
+
+          <input
+            ref={overlayInputRef}
+            type="file"
+            accept="image/png,image/webp,image/jpeg,image/svg+xml,image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              if (file) {
+                onOverlayFilePicked(file);
+              }
+            }}
+          />
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => overlayInputRef.current?.click()}
+              className="flex-1 py-1.5 px-3 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span className="truncate">
+                {config.overlay_name ? config.overlay_name : 'Escolher imagem PNG/Logo'}
+              </span>
+            </button>
+            {config.overlay_data_url && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOverlayFilePicked(null);
+                  if (overlayInputRef.current) overlayInputRef.current.value = '';
+                }}
+                title="Remover overlay"
+                className="p-1.5 bg-[#33333d] hover:bg-[#b02a2a] text-white rounded-md cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {config.overlay_data_url && (
+            <div className="flex items-center gap-3 bg-[#101014] rounded-lg p-2 border border-white/5">
+              <img
+                src={config.overlay_data_url}
+                alt="Pré-visualização do overlay"
+                className="w-14 h-9 object-contain rounded bg-[#1c1c23]"
+              />
+              <div className="flex-1 grid grid-cols-1 gap-1.5">
+                <select
+                  value={config.overlay_position}
+                  onChange={(e) =>
+                    onChangeConfig('overlay_position', e.target.value as OverlayPosition)
+                  }
+                  className="w-full bg-[#25252e] border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#2f6fed]"
+                >
+                  {OVERLAY_POSITIONS.map((pos) => (
+                    <option key={pos} value={pos}>
+                      {pos}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          {config.overlay_data_url && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="flex justify-between text-[11px] text-[#9a9aa5] mb-1">
+                  <span>Tamanho</span>
+                  <span className="tabular-nums">
+                    {config.overlay_position === 'Ecrã Inteiro (Moldura)'
+                      ? '100%'
+                      : `${Math.round(config.overlay_scale * 100)}%`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={config.overlay_position === 'Ecrã Inteiro (Moldura)'}
+                  min={0.08}
+                  max={0.8}
+                  step={0.02}
+                  value={config.overlay_scale}
+                  onChange={(e) => onChangeConfig('overlay_scale', parseFloat(e.target.value))}
+                  className="w-full accent-[#2f6fed] h-1.5 cursor-pointer disabled:opacity-40"
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[11px] text-[#9a9aa5] mb-1">
+                  <span>Opacidade</span>
+                  <span className="tabular-nums">{Math.round(config.overlay_opacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  value={config.overlay_opacity}
+                  onChange={(e) => onChangeConfig('overlay_opacity', parseFloat(e.target.value))}
+                  className="w-full accent-[#2f6fed] h-1.5 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <button
@@ -228,7 +444,7 @@ export function TabStream({
         </button>
 
         {/* Ficheiro de gravação */}
-        <div className="pt-2">
+        <div>
           <label className="block text-sm font-bold text-white mb-1">
             Ficheiro de gravação
           </label>
@@ -257,7 +473,7 @@ export function TabStream({
           </div>
           <p className="text-[11px] text-[#9a9aa5] leading-relaxed mt-1">
             O botão &lsquo;● Gravar&rsquo; não precisa de Stream Key nem ligação ao Facebook. Serve
-            para testar webcam, microfone e alertas (F11).
+            para testar cena, overlays, webcam, microfone e alertas (F11).
           </p>
         </div>
 
@@ -289,7 +505,7 @@ export function TabStream({
           <label className="block text-sm font-bold text-white mb-1.5">
             Foto de teste da webcam
           </label>
-          <div className="h-[170px] bg-[#15151b] border border-white/5 rounded-xl flex items-center justify-center overflow-hidden">
+          <div className="h-[160px] bg-[#15151b] border border-white/5 rounded-xl flex items-center justify-center overflow-hidden">
             {webcamPhotoUrl ? (
               <img
                 src={webcamPhotoUrl}
@@ -298,7 +514,7 @@ export function TabStream({
               />
             ) : (
               <span className="text-xs text-[#9a9aa5] px-4 text-center">
-                A foto aparece aqui ao iniciar a live ou gravação com webcam.
+                A foto aparece aqui ao iniciar a pré-visualização, live ou gravação com webcam.
               </span>
             )}
           </div>
@@ -426,7 +642,6 @@ export function TabStream({
               </span>
             </div>
 
-            {/* Microfone row */}
             <div className="grid grid-cols-[100px_1fr_72px] items-center gap-3">
               <span className="text-xs text-[#d5d5dd]">Microfone</span>
               <div className="space-y-1">
@@ -466,7 +681,6 @@ export function TabStream({
               </div>
             </div>
 
-            {/* Jogo / sistema row */}
             <div className="grid grid-cols-[100px_1fr_72px] items-center gap-3">
               <span className="text-xs text-[#d5d5dd]">Jogo / sistema</span>
               <div className="space-y-1">

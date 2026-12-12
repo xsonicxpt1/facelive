@@ -81,7 +81,7 @@ export default function App() {
       }, ALERT_DISPLAY_MS);
 
       if (playSound && configRef.current.alert_sound_enabled) {
-        engine.playAlertSound(true);
+        void engine.playAlertSound(true);
       }
       appendLog(`[ALERTA] ${clean}`, 'info');
     },
@@ -113,7 +113,6 @@ export default function App() {
     onLog: appendLog,
   });
 
-  // Initial startup check & device scan (once)
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
@@ -134,12 +133,52 @@ export default function App() {
     [],
   );
 
+  const handleOverlayFilePicked = useCallback(
+    (file: File | null) => {
+      if (!file) {
+        handleChangeConfig('overlay_name', '');
+        handleChangeConfig('overlay_data_url', '');
+        handleChangeConfig('overlay_enabled', false);
+        appendLog('[OVERLAY] Overlay removido da cena.', 'info');
+        setFooterText('Overlay removido.');
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        handleChangeConfig('overlay_name', file.name);
+        handleChangeConfig('overlay_data_url', dataUrl);
+        handleChangeConfig('overlay_enabled', true);
+        appendLog(`[OVERLAY] Imagem '${file.name}' carregada e ativada na cena.`, 'info');
+        setFooterText(`Overlay '${file.name}' ativo na cena.`);
+      };
+      reader.onerror = () => {
+        appendLog(`[OVERLAY] Não foi possível ler '${file.name}'.`, 'error');
+      };
+      reader.readAsDataURL(file);
+    },
+    [appendLog, handleChangeConfig],
+  );
+
   const handleSaveConfig = useCallback(() => {
-    if (saveConfig(configRef.current)) {
+    const ok = saveConfig(configRef.current);
+    if (ok) {
       appendLog('[CONFIG] Configuração guardada no armazenamento local do navegador.', 'info');
       setFooterText('Configuração guardada.');
     } else {
-      appendLog('[CONFIG] Falha ao guardar a configuração.', 'error');
+      // If overlay image exceeded localStorage quota, save config without embedded image
+      const withoutBigOverlay = { ...configRef.current, overlay_data_url: '' };
+      if (saveConfig(withoutBigOverlay)) {
+        appendLog(
+          '[CONFIG] Configuração guardada (a imagem do overlay era demasiado grande para o armazenamento local e fica ativa nesta sessão).',
+          'warning',
+        );
+        setFooterText('Configuração guardada (overlay ativo só nesta sessão).');
+      } else {
+        appendLog('[CONFIG] Falha ao guardar a configuração.', 'error');
+      }
     }
   }, [appendLog]);
 
@@ -217,7 +256,6 @@ export default function App() {
     setUploadTesting(false);
   }, [appendLog, engine.busy, engine.runState, engine.selftestRunning, uploadTesting]);
 
-  // Global keyboard shortcuts inside browser tab (F9, F10, F11)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
@@ -242,12 +280,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#101014] text-[#eaeaf0] flex flex-col relative">
-      {/* Floating Alert Toast Banner (5s) */}
       {toastText && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#2f6fed] text-white font-bold text-base sm:text-lg px-6 py-3 rounded-xl shadow-2xl border border-white/15 max-w-[90vw] text-center"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 text-white font-bold text-base sm:text-lg px-6 py-3 rounded-xl shadow-2xl border border-white/20 max-w-[90vw] text-center"
+          style={{ backgroundColor: config.alert_color || '#2f6fed' }}
         >
           {toastText}
         </div>
@@ -272,6 +310,10 @@ export default function App() {
             videoDevices={engine.videoDevices}
             onRefreshDevices={() => void engine.refreshDevices()}
             onMicDeviceSelected={(devId) => void engine.connectMicStream(devId)}
+            onWebcamChanged={(enabled, devId) => void engine.syncWebcamState(enabled, devId)}
+            onSelectScreen={() => void engine.selectScreenSource(true)}
+            screenActive={engine.screenActive}
+            onOverlayFilePicked={handleOverlayFilePicked}
             runState={engine.runState}
             busy={engine.busy}
             selftestRunning={engine.selftestRunning}
@@ -295,6 +337,11 @@ export default function App() {
 
         {activeTab === 'preview' && (
           <TabPreview
+            config={config}
+            onChangeConfig={handleChangeConfig}
+            onWebcamToggle={(enabled) => void engine.syncWebcamState(enabled, config.webcam_device)}
+            onSelectScreen={() => void engine.selectScreenSource(true)}
+            onTestAlert={handleTestAlert}
             previewActive={engine.previewActive}
             previewStatus={engine.previewStatus}
             previewCanvasRef={engine.previewCanvasRef}
