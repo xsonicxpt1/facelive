@@ -62,6 +62,9 @@ export const DEFAULT_OVERLAY_POSITION: OverlayPosition = 'Ecrã Inteiro (Moldura
 export const ALERT_POSITIONS = ['Topo Centro', 'Fundo Centro'] as const;
 export type AlertPosition = (typeof ALERT_POSITIONS)[number];
 
+export const DEFAULT_ALERT_SOUND_LABEL = 'Som padrão do programa (alerta_padrao.wav)';
+export const DEFAULT_ALERT_SOUND_URL = '/alerta_padrao.wav';
+
 export interface StreamerConfig {
   stream_key: string;
   mic_device: string;
@@ -94,6 +97,7 @@ export interface StreamerConfig {
   alert_stars: boolean;
   alert_engagement: boolean;
   alert_sound: string;
+  alert_sound_data_url: string;
   alert_sound_enabled: boolean;
   alert_position: AlertPosition;
   alert_color: string;
@@ -130,7 +134,8 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   alert_supporters: true,
   alert_stars: true,
   alert_engagement: true,
-  alert_sound: '',
+  alert_sound: DEFAULT_ALERT_SOUND_LABEL,
+  alert_sound_data_url: '',
   alert_sound_enabled: true,
   alert_position: 'Topo Centro',
   alert_color: '#2f6fed',

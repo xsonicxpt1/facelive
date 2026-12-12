@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ALERT_SOUND_LABEL,
   DEFAULT_CONFIG,
   DEFAULT_ENCODER,
   DEFAULT_OVERLAY_POSITION,
@@ -72,6 +73,9 @@ export function loadConfig(): StreamerConfig {
     base.webcam_scale = clampRange(base.webcam_scale, 0.12, 0.45, 0.25);
     base.overlay_scale = clampRange(base.overlay_scale, 0.08, 1.0, 0.25);
     base.overlay_opacity = clampRange(base.overlay_opacity, 0.1, 1.0, 1.0);
+    if (!base.alert_sound) {
+      base.alert_sound = DEFAULT_ALERT_SOUND_LABEL;
+    }
   } catch {
     return base;
   }

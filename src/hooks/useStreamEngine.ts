@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_ALERT_SOUND_URL,
   DEFAULT_RESOLUTION,
   LEVEL_SILENCE_GAME_SECONDS,
   LEVEL_SILENCE_SECONDS,
@@ -109,6 +110,7 @@ export function useStreamEngine({
   const previewActiveRef = useRef(false);
   const alertSoundFileRef = useRef<File | null>(null);
   const alertSoundFileUrlRef = useRef<string>('');
+  const defaultAlertBufferRef = useRef<AudioBuffer | null>(null);
 
   useEffect(() => {
     micMutedRef.current = micMuted;
@@ -1056,15 +1058,19 @@ export function useStreamEngine({
       if (!enabled) return;
       const ctx = ensureAudioContext();
 
+      const playBuffer = (decoded: AudioBuffer) => {
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        src.connect(ctx.destination);
+        if (mixedDestRef.current) src.connect(mixedDestRef.current);
+        src.start();
+      };
+
       if (alertSoundFileRef.current) {
         try {
           const buf = await alertSoundFileRef.current.arrayBuffer();
           const decoded = await ctx.decodeAudioData(buf.slice(0));
-          const src = ctx.createBufferSource();
-          src.buffer = decoded;
-          src.connect(ctx.destination);
-          if (mixedDestRef.current) src.connect(mixedDestRef.current);
-          src.start();
+          playBuffer(decoded);
           return;
         } catch {
           if (alertSoundFileUrlRef.current) {
@@ -1075,25 +1081,46 @@ export function useStreamEngine({
         }
       }
 
+      const savedDataUrl = getConfig().alert_sound_data_url;
+      if (savedDataUrl) {
+        try {
+          const res = await fetch(savedDataUrl);
+          const buf = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(buf.slice(0));
+          playBuffer(decoded);
+          return;
+        } catch {
+          const audio = new Audio(savedDataUrl);
+          void audio.play().catch(() => {});
+          return;
+        }
+      }
+
+      // Built-in default alert sound (/alerta_padrao.wav)
       try {
-        const now = ctx.currentTime;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(587.33, now);
-        osc.frequency.setValueAtTime(880, now + 0.09);
-        gain.gain.setValueAtTime(0.14, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        if (mixedDestRef.current) gain.connect(mixedDestRef.current);
-        osc.start(now);
-        osc.stop(now + 0.36);
+        if (!defaultAlertBufferRef.current) {
+          const res = await fetch(DEFAULT_ALERT_SOUND_URL);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            defaultAlertBufferRef.current = await ctx.decodeAudioData(buf.slice(0));
+          }
+        }
+        if (defaultAlertBufferRef.current) {
+          playBuffer(defaultAlertBufferRef.current);
+          return;
+        }
+      } catch {
+        // fallback below
+      }
+
+      try {
+        const audio = new Audio(DEFAULT_ALERT_SOUND_URL);
+        void audio.play().catch(() => {});
       } catch {
         // ignore if blocked
       }
     },
-    [ensureAudioContext],
+    [ensureAudioContext, getConfig],
   );
 
   // Audio peak & silence polling (every 200ms)

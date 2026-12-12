@@ -10,6 +10,7 @@ import {
   ALERT_DISPLAY_MS,
   APP_NAME,
   APP_VERSION,
+  DEFAULT_ALERT_SOUND_LABEL,
   UPLOAD_TEST_BYTES,
   UPLOAD_TEST_TIMEOUT_MS,
   type AppTab,
@@ -162,20 +163,49 @@ export default function App() {
     [appendLog, handleChangeConfig],
   );
 
+  const handleSoundFilePicked = useCallback(
+    (file: File | null) => {
+      engine.setAlertSoundFile(file);
+      if (!file) {
+        handleChangeConfig('alert_sound', DEFAULT_ALERT_SOUND_LABEL);
+        handleChangeConfig('alert_sound_data_url', '');
+        appendLog('[ALERTA] Som reposto para o som padrão do programa.', 'info');
+        setFooterText('Som padrão do programa restaurado.');
+        return;
+      }
+
+      handleChangeConfig('alert_sound', file.name);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (dataUrl) {
+          handleChangeConfig('alert_sound_data_url', dataUrl);
+        }
+      };
+      reader.readAsDataURL(file);
+      appendLog(`[ALERTA] Som personalizado selecionado: ${file.name}`, 'info');
+      setFooterText(`Som de alerta definido: ${file.name}`);
+    },
+    [appendLog, engine, handleChangeConfig],
+  );
+
   const handleSaveConfig = useCallback(() => {
     const ok = saveConfig(configRef.current);
     if (ok) {
       appendLog('[CONFIG] Configuração guardada no armazenamento local do navegador.', 'info');
       setFooterText('Configuração guardada.');
     } else {
-      // If overlay image exceeded localStorage quota, save config without embedded image
-      const withoutBigOverlay = { ...configRef.current, overlay_data_url: '' };
-      if (saveConfig(withoutBigOverlay)) {
+      const slim = {
+        ...configRef.current,
+        overlay_data_url: '',
+        alert_sound_data_url: '',
+      };
+      if (saveConfig(slim)) {
         appendLog(
-          '[CONFIG] Configuração guardada (a imagem do overlay era demasiado grande para o armazenamento local e fica ativa nesta sessão).',
+          '[CONFIG] Configuração guardada (os ficheiros pesados ficam ativos apenas nesta sessão).',
           'warning',
         );
-        setFooterText('Configuração guardada (overlay ativo só nesta sessão).');
+        setFooterText('Configuração guardada (ficheiros grandes ativos nesta sessão).');
       } else {
         appendLog('[CONFIG] Falha ao guardar a configuração.', 'error');
       }
@@ -355,7 +385,8 @@ export default function App() {
           <TabAlerts
             config={config}
             onChangeConfig={handleChangeConfig}
-            onSelectSoundFile={engine.setAlertSoundFile}
+            onSelectSoundFile={handleSoundFilePicked}
+            onPreviewSound={() => void engine.playAlertSound(true)}
             onTestAlert={handleTestAlert}
             apiStatus={graphMonitor.status}
           />

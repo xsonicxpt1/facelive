@@ -1,12 +1,17 @@
 import { useRef, useState } from 'react';
-import { Bell, Eye, EyeOff, Music } from 'lucide-react';
-import type { ApiMonitorStatus, StreamerConfig } from '../types/streamer';
+import { Bell, Eye, EyeOff, Music, Volume2, RotateCcw } from 'lucide-react';
+import {
+  DEFAULT_ALERT_SOUND_LABEL,
+  type ApiMonitorStatus,
+  type StreamerConfig,
+} from '../types/streamer';
 import { formatAge } from '../utils/streamHelpers';
 
 interface TabAlertsProps {
   config: StreamerConfig;
   onChangeConfig: <K extends keyof StreamerConfig>(key: K, value: StreamerConfig[K]) => void;
   onSelectSoundFile: (file: File | null) => void;
+  onPreviewSound: () => void;
   onTestAlert: () => void;
   apiStatus: ApiMonitorStatus;
 }
@@ -15,6 +20,7 @@ export function TabAlerts({
   config,
   onChangeConfig,
   onSelectSoundFile,
+  onPreviewSound,
   onTestAlert,
   apiStatus,
 }: TabAlertsProps) {
@@ -157,8 +163,8 @@ export function TabAlerts({
           <input
             type="text"
             readOnly
-            value={config.alert_sound}
-            placeholder="Nenhum ficheiro selecionado"
+            value={config.alert_sound || DEFAULT_ALERT_SOUND_LABEL}
+            placeholder={DEFAULT_ALERT_SOUND_LABEL}
             className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none"
           />
           <input
@@ -170,11 +176,10 @@ export function TabAlerts({
               const file = e.target.files?.[0] || null;
               if (file) {
                 onSelectSoundFile(file);
-                onChangeConfig('alert_sound', file.name);
               }
             }}
           />
-          <div className="flex gap-2 mt-2">
+          <div className="flex flex-wrap gap-2 mt-2">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -185,15 +190,25 @@ export function TabAlerts({
             </button>
             <button
               type="button"
-              onClick={() => {
-                onSelectSoundFile(null);
-                onChangeConfig('alert_sound', '');
-                if (fileInputRef.current) fileInputRef.current.value = '';
-              }}
-              className="px-4 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+              onClick={onPreviewSound}
+              className="px-3 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              Limpar
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Ouvir</span>
             </button>
+            {config.alert_sound !== DEFAULT_ALERT_SOUND_LABEL && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectSoundFile(null);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                }}
+                className="px-3 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Repor padrão</span>
+              </button>
+            )}
           </div>
         </div>
 
