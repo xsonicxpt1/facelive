@@ -1,8 +1,16 @@
 name: Build Windows EXE
 
-# Corre a cada push (em qualquer ramo) e tambem a pedido, no separador Actions.
+# Corre quando muda a app ou o empacotamento, e a pedido no separador Actions.
 on:
   push:
+    paths:
+      - facebook_live_streamer.py
+      - fblive.spec
+      - build_windows.py
+      - instalador.iss
+      - requirements.txt
+      - ffmpeg.exe
+      - .github/workflows/build-windows.yml
   workflow_dispatch:
 
 permissions:
