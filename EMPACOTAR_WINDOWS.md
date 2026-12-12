@@ -35,6 +35,10 @@ artefacto do GitHub.
 O instalador só é criado se o Inno Setup 6 estiver instalado. Sem ele, o
 `.exe` funciona na mesma.
 
+O instalador tem de incluir o `ffmpeg.exe` que estiver na pasta do projeto.
+Sem esse ficheiro, a compilação do instalador falha. Isto evita um
+instalador que só funciona em PCs que já tenham o FFmpeg.
+
 ## 3. Instalar
 
 1. Abra `Instalador_FB_Live_Streamer_1.0.0-<sha>.exe`.

@@ -1,5 +1,8 @@
 """Cria o executavel e, se o Inno Setup estiver instalado, o instalador.
 
+O instalador inclui o ffmpeg.exe da pasta do projeto. Sem esse ficheiro a
+compilacao do instalador falha, para nao sair um pacote incompleto.
+
 Correr na pasta do projeto, num Windows 10/11 com Python 3.10+:
 
     py build_windows.py
@@ -111,10 +114,21 @@ def main() -> int:
         shutil.copy2(ffmpeg, os.path.join(DIST, "ffmpeg.exe"))
         print("ffmpeg.exe incluido no pacote.")
     else:
-        print("Sem ffmpeg.exe na pasta: quem instalar tem de ter o FFmpeg no PATH.")
+        # Um ffmpeg.exe antigo em dist/ nao pode entrar no instalador novo.
+        antigo = os.path.join(DIST, "ffmpeg.exe")
+        if os.path.isfile(antigo):
+            os.remove(antigo)
+        print("Sem ffmpeg.exe na pasta: o instalador nao vai ser criado.")
 
     iscc = shutil.which("ISCC") or ISCC_PADRAO
     if iscc and os.path.isfile(iscc):
+        # O instalador tem de levar o FFmpeg: falhar em vez de criar um pacote
+        # que so funciona em PCs que ja tenham o FFmpeg instalado.
+        if not os.path.isfile(os.path.join(DIST, "ffmpeg.exe")):
+            raise SystemExit(
+                "ffmpeg.exe em falta: ponha ffmpeg.exe na pasta do projeto. "
+                "O instalador tem de o incluir."
+            )
         correr(
             [
                 iscc,

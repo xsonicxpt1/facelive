@@ -36,7 +36,7 @@ Name: "desktopicon"; Description: "Criar atalho no Ambiente de Trabalho"; Flags:
 
 [Files]
 Source: "dist\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "dist\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\GUIA_TESTE_WINDOWS.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\EMPACOTAR_WINDOWS.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

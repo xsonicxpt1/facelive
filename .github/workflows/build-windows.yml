@@ -43,24 +43,49 @@ jobs:
           "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Inno Setup 6
-        # Se falhar, o .exe continua a ser gerado; o instalador e que nao.
-        continue-on-error: true
         run: choco install innosetup --no-progress -y
 
-      - name: FFmpeg (opcional)
-        # O instalador inclui o ffmpeg.exe quando este passo funciona.
-        continue-on-error: true
+      - name: FFmpeg
+        # O instalador tem de incluir o FFmpeg. Se falhar, a compilacao falha.
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z" -OutFile ffmpeg.7z
+          $ErrorActionPreference = "Stop"
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z"
+          $ok = $false
+          for ($i = 1; $i -le 4; $i++) {
+            Write-Host "Download do FFmpeg, tentativa $i de 4..."
+            curl.exe -L --fail --retry 2 --retry-delay 5 --connect-timeout 30 --max-time 600 -o ffmpeg.7z $url
+            if ($LASTEXITCODE -eq 0 -and (Test-Path ffmpeg.7z) -and ((Get-Item ffmpeg.7z).Length -gt 50MB)) {
+              $ok = $true
+              break
+            }
+            Start-Sleep -Seconds (5 * $i)
+          }
+          if (-not $ok) { throw "Nao foi possivel descarregar o FFmpeg." }
+
           $sete = "C:\Program Files\7-Zip\7z.exe"
-          if (-not (Test-Path $sete)) { $sete = "7z" }
+          if (-not (Test-Path $sete)) { $sete = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
+          if (-not $sete) { throw "7-Zip nao encontrado no runner." }
+          if ($sete -is [array]) { $sete = $sete[0] }
           & $sete x ffmpeg.7z -o"ffmpeg_tmp" -y
+          if ($LASTEXITCODE -ne 0) { throw "Falha a extrair o FFmpeg." }
+
           $ff = Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
-          if ($ff) { Copy-Item $ff.FullName -Destination ffmpeg.exe }
+          if (-not $ff) { throw "ffmpeg.exe nao encontrado no arquivo." }
+          Copy-Item $ff.FullName -Destination ffmpeg.exe -Force
+          if (-not (Test-Path ffmpeg.exe)) { throw "ffmpeg.exe nao foi copiado." }
+          Write-Host ("FFmpeg pronto: {0:N1} MB" -f ((Get-Item ffmpeg.exe).Length / 1MB))
 
       - name: Compilar .exe e instalador
         run: python build_windows.py
+
+      - name: Confirmar FFmpeg e instalador
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\ffmpeg.exe")) { throw "dist\ffmpeg.exe em falta." }
+          $instalador = Get-ChildItem installer -Filter *.exe -ErrorAction SilentlyContinue
+          if (-not $instalador) { throw "O instalador nao foi criado." }
+          Write-Host ("Instalador: {0} ({1:N1} MB)" -f $instalador.Name, ($instalador.Length / 1MB))
 
       - name: Guardar o .exe
         uses: actions/upload-artifact@v4
@@ -74,4 +99,4 @@ jobs:
         with:
           name: FB-Live-Streamer-Instalador-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.sha }}
           path: installer/*.exe
-          if-no-files-found: warn
+          if-no-files-found: error
