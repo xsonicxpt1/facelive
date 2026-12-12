@@ -198,6 +198,14 @@ Para guardar este destino para a próxima vez, clique em "Guardar config".
 
 ## 5. Primeira live
 
+Antes de entrar em direto, abra a aba "Pré-visualização" e clique em
+"▶ Abrir pré-visualização". É o mesmo vídeo que vai para a live, com o jogo
+e a webcam. O áudio não toca. A captura é do monitor, por isso a janela da
+app também aparece na imagem; num PC com um só monitor, confirme a posição
+da webcam e do alerta. Se iniciar a live com a pré-visualização aberta, a
+app fecha-a sozinha. Se outro programa estiver a usar a webcam, a
+pré-visualização não abre.
+
 1. Cole a Stream Key no campo oculto. Use o botão 👁 para confirmar.
 2. Clique em "▶ Iniciar Live".
 

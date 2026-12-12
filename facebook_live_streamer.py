@@ -93,7 +93,9 @@
 from __future__ import annotations
 
 import base64
+from collections import deque
 import ctypes
+import io
 import importlib.util
 import json
 import logging
@@ -113,6 +115,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import requests
 
 import customtkinter as ctk
+from PIL import Image
 from tkinter import PhotoImage, filedialog, messagebox
 
 # Bibliotecas opcionais / dependentes do sistema operativo.
@@ -1183,6 +1186,25 @@ class AlertManager:
 # MOTOR DE TRANSMISSAO (FFmpeg)
 # =============================================================================
 
+JPEG_SOI = b"\xff\xd8"
+JPEG_EOI = b"\xff\xd9"
+
+
+def extract_jpeg_frames(data: bytes) -> Tuple[List[bytes], bytes]:
+    """Separa os JPEG completos de um fluxo MJPEG. Devolve (frames, resto)."""
+    frames: List[bytes] = []
+    buffer = data
+    while True:
+        inicio = buffer.find(JPEG_SOI)
+        if inicio < 0:
+            return frames, b""
+        fim = buffer.find(JPEG_EOI, inicio + 2)
+        if fim < 0:
+            return frames, buffer[inicio:]
+        frames.append(buffer[inicio : fim + 2])
+        buffer = buffer[fim + 2 :]
+
+
 def build_ffmpeg_command(
     cfg: Dict[str, Any],
     alert_file: str,
@@ -1190,6 +1212,7 @@ def build_ffmpeg_command(
     ffmpeg_exe: str,
     use_ddagrab: bool,
     zmq_port: Optional[int] = None,
+    preview: bool = False,
 ) -> List[str]:
     """Constroi a linha de comandos completa do FFmpeg.
 
@@ -1200,6 +1223,9 @@ def build_ffmpeg_command(
         overlay da webcam (320x180) + drawtext do alerta + amix do audio
     Saida:
         FLV para o servidor RTMPS do Facebook
+
+    Com preview=True, a saida e uma sequencia de JPEG (MJPEG) em stdout, a
+    5 fps e 720x405, sem audio. E o mesmo video da live, para ver antes.
 
     Se zmq_port for indicado, a cadeia do microfone leva "azmq": o Python
     pode entao mudar o volume do microfone dentro do FFmpeg (mute garantido).
@@ -1225,7 +1251,7 @@ def build_ffmpeg_command(
     cmd: List[str] = [
         ffmpeg_exe,
         "-hide_banner",
-        "-loglevel", "info",
+        "-loglevel", "warning" if preview else "info",
         "-nostats",
         "-y",
     ]
@@ -1267,25 +1293,27 @@ def build_ffmpeg_command(
     webcam_index: Optional[int] = None
     silence_index: Optional[int] = None
 
-    if mic:
-        cmd += [
-            "-f", "dshow",
-            "-thread_queue_size", "1024",
-            "-audio_buffer_size", "50",
-            "-i", f"audio={mic}",
-        ]
-        mic_index = next_index
-        next_index += 1
+    # A pre-visualizacao e muda: nao abre microfone nem audio do sistema.
+    if not preview:
+        if mic:
+            cmd += [
+                "-f", "dshow",
+                "-thread_queue_size", "1024",
+                "-audio_buffer_size", "50",
+                "-i", f"audio={mic}",
+            ]
+            mic_index = next_index
+            next_index += 1
 
-    if desktop:
-        cmd += [
-            "-f", "dshow",
-            "-thread_queue_size", "1024",
-            "-audio_buffer_size", "100",
-            "-i", f"audio={desktop}",
-        ]
-        desktop_index = next_index
-        next_index += 1
+        if desktop:
+            cmd += [
+                "-f", "dshow",
+                "-thread_queue_size", "1024",
+                "-audio_buffer_size", "100",
+                "-i", f"audio={desktop}",
+            ]
+            desktop_index = next_index
+            next_index += 1
 
     # ------------------------------------------------------------------ webcam
     if webcam_enabled:
@@ -1300,7 +1328,7 @@ def build_ffmpeg_command(
 
     # Se nao houver nenhuma fonte de audio, cria uma faixa silenciosa para que
     # o Facebook receba sempre um stream com audio.
-    if mic_index is None and desktop_index is None:
+    if not preview and mic_index is None and desktop_index is None:
         cmd += [
             "-f", "lavfi",
             "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
@@ -1353,23 +1381,40 @@ def build_ffmpeg_command(
             chain += ",volume=1.0"
         return chain + label
 
-    afilters: List[str] = []
-    if mic_index is not None and desktop_index is not None:
-        afilters.append(mic_chain(f"[{mic_index}:a]", "[amic]"))
-        afilters.append(f"[{desktop_index}:a]aresample=44100:async=1,volume=1.0[adesk]")
-        afilters.append(
-            "[amic][adesk]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]"
-        )
-    elif mic_index is not None:
-        afilters.append(mic_chain(f"[{mic_index}:a]", "[aout]"))
-    elif desktop_index is not None:
-        afilters.append(f"[{desktop_index}:a]aresample=44100:async=1[aout]")
-    else:
-        afilters.append(f"[{silence_index}:a]aresample=44100[aout]")
+    if not preview:
+        afilters: List[str] = []
+        if mic_index is not None and desktop_index is not None:
+            afilters.append(mic_chain(f"[{mic_index}:a]", "[amic]"))
+            afilters.append(
+                f"[{desktop_index}:a]aresample=44100:async=1,volume=1.0[adesk]"
+            )
+            afilters.append(
+                "[amic][adesk]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]"
+            )
+        elif mic_index is not None:
+            afilters.append(mic_chain(f"[{mic_index}:a]", "[aout]"))
+        elif desktop_index is not None:
+            afilters.append(f"[{desktop_index}:a]aresample=44100:async=1[aout]")
+        else:
+            afilters.append(f"[{silence_index}:a]aresample=44100[aout]")
 
-    filter_parts.extend(afilters)
+        filter_parts.extend(afilters)
+
+    if preview:
+        # Um JPEG por frame, sem audio, para a janela da app.
+        filter_parts.append("[vout]fps=5,scale=720:405[prev]")
 
     cmd += ["-filter_complex", ";".join(filter_parts)]
+    if preview:
+        cmd += [
+            "-map", "[prev]",
+            "-an",
+            "-c:v", "mjpeg",
+            "-q:v", "6",
+            "-f", "image2pipe",
+            "-",
+        ]
+        return cmd
     cmd += ["-map", "[vout]", "-map", "[aout]"]
 
     # -------------------------------------------------------- codificador
@@ -2381,6 +2426,13 @@ class FacebookLiveApp(ctk.CTk):
         self._toast_job: Optional[str] = None
         # Imagem da ultima foto de teste (o Tk apaga-a se nao for guardada).
         self.webcam_photo: Optional[Any] = None
+        # Pre-visualizacao antes da live: processo FFmpeg proprio (MJPEG).
+        self._preview_proc: Optional[subprocess.Popen] = None
+        self._preview_lock = threading.Lock()
+        self._preview_starting = False
+        self._preview_cancelled = False
+        self._preview_errors: "deque[str]" = deque(maxlen=20)
+        self.preview_photo: Optional[Any] = None
         # Evita repetir o aviso de token invalido a cada segundo.
         self._api_token_warned = False
 
@@ -2500,10 +2552,12 @@ class FacebookLiveApp(ctk.CTk):
         self.tabs.pack(fill="both", expand=True, padx=18, pady=(4, 10))
 
         self.tabs.add("Transmissão")
+        self.tabs.add("Pré-visualização")
         self.tabs.add("Alertas & API")
         self.tabs.add("Consola/Logs")
 
         self._build_tab_stream(self.tabs.tab("Transmissão"))
+        self._build_tab_preview(self.tabs.tab("Pré-visualização"))
         self._build_tab_alerts(self.tabs.tab("Alertas & API"))
         self._build_tab_console(self.tabs.tab("Consola/Logs"))
 
@@ -2818,6 +2872,63 @@ class FacebookLiveApp(ctk.CTk):
             font=ctk.CTkFont(size=11),
             text_color="#9a9aa5",
         ).grid(row=6, column=0, sticky="w", padx=18, pady=(0, 16))
+
+    # --------------------------------------------- aba Pre-visualizacao
+    def _build_tab_preview(self, parent: ctk.CTkFrame) -> None:
+        """O mesmo video da live (jogo + webcam), mas sem publicar e sem audio."""
+        parent.grid_columnconfigure(0, weight=1)
+        parent.grid_rowconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            parent,
+            text=(
+                "É o mesmo vídeo que vai para a live: jogo, webcam e alerta. "
+                "O áudio não toca. A captura é do monitor, por isso a janela da "
+                "app também aparece na imagem. Num PC com um só monitor, use a "
+                "pré-visualização para confirmar a webcam e o alerta; o jogo "
+                "fica por trás da janela. Ao mudar a webcam ou a posição, feche "
+                "e abra outra vez."
+            ),
+            font=ctk.CTkFont(size=12),
+            text_color="#9a9aa5",
+            anchor="w",
+            justify="left",
+            wraplength=900,
+        ).grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 6))
+
+        self.preview_label = ctk.CTkLabel(
+            parent,
+            text="Pré-visualização fechada.",
+            fg_color="#0d0d12",
+            corner_radius=12,
+            height=405,
+            font=ctk.CTkFont(size=12),
+            text_color="#8a8a95",
+        )
+        self.preview_label.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 8))
+
+        controlos = ctk.CTkFrame(parent, fg_color="transparent")
+        controlos.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 10))
+        controlos.grid_columnconfigure(1, weight=1)
+
+        self.btn_preview = ctk.CTkButton(
+            controlos,
+            text="▶  Abrir pré-visualização",
+            height=40,
+            fg_color="#2f6fed",
+            hover_color="#3a7bf0",
+            command=self._start_preview_clicked,
+        )
+        self.btn_preview.grid(row=0, column=0, sticky="w")
+
+        self.preview_status = ctk.CTkLabel(
+            controlos,
+            text="Parada.",
+            font=ctk.CTkFont(size=12),
+            text_color="#9a9aa5",
+            anchor="e",
+        )
+        self.preview_status.grid(row=0, column=1, sticky="e")
 
     # ------------------------------------------------------ aba Alertas & API
     def _build_tab_alerts(self, parent: ctk.CTkFrame) -> None:
@@ -3196,6 +3307,14 @@ class FacebookLiveApp(ctk.CTk):
             else "■  Parar",
             state="normal" if running else "disabled",
         )
+        self.btn_preview.configure(
+            text=(
+                "■  Fechar pré-visualização"
+                if self._preview_proc is not None
+                else "▶  Abrir pré-visualização"
+            ),
+            state="disabled" if running or self._selftest_running else "normal",
+        )
         # O ficheiro nao pode mudar a meio: o FFmpeg ja tem a saida definida.
         dest_state = "disabled" if running else "normal"
         self.entry_output_file.configure(state=dest_state)
@@ -3245,6 +3364,7 @@ class FacebookLiveApp(ctk.CTk):
         self.btn_selftest.configure(state="disabled")
         self.btn_upload.configure(state="disabled")
         self.btn_start.configure(state="disabled")
+        self.btn_preview.configure(state="disabled")
         self.footer(aviso)
         return True
 
@@ -3281,6 +3401,8 @@ class FacebookLiveApp(ctk.CTk):
             "Teste em curso: ambiente, codificador e 10 s de gravação..."
         ):
             return
+        # O teste abre a webcam: fechar primeiro a pre-visualizacao.
+        self._stop_preview(esperar=True)
         self.btn_selftest.configure(text="A testar...")
         self.log("[TESTE] A verificar ambiente e codificador. Depois grava 10 s.")
         threading.Thread(target=self._selftest_worker, daemon=True).start()
@@ -3367,6 +3489,196 @@ class FacebookLiveApp(ctk.CTk):
         self.footer(resumo)
 
     # =====================================================================
+    # PRE-VISUALIZACAO: ver o video antes da live
+    # =====================================================================
+    def _start_preview_clicked(self) -> None:
+        if self._preview_proc is not None:
+            self._stop_preview(True)
+            return
+        if self._preview_starting:
+            return
+        if self.engine.is_running or self._selftest_running or self._live_button_busy:
+            self.footer("Pare a live ou o teste antes de abrir a pré-visualização.")
+            return
+        self._sync_config_from_widgets()
+        self._preview_cancelled = False
+        self._preview_starting = True
+        self._preview_errors.clear()
+        self.btn_preview.configure(text="A abrir...", state="disabled")
+        self.preview_status.configure(
+            text="A preparar a captura...", text_color="#9a9aa5"
+        )
+        self.footer("A abrir a pré-visualização...")
+        threading.Thread(target=self._start_preview_worker, daemon=True).start()
+
+    def _start_preview_worker(self) -> None:
+        """Corre em segundo plano: testa ddagrab e lanca o FFmpeg do preview."""
+        proc: Optional[subprocess.Popen] = None
+        try:
+            exe = resolve_ffmpeg(self.config)
+            use_ddagrab = self.engine.probe_ddagrab()
+            cmd = build_ffmpeg_command(
+                self.config,
+                ALERT_FILE,
+                pick_font(self.config),
+                exe,
+                use_ddagrab,
+                preview=True,
+            )
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except Exception as exc:
+            self._ui_queue.put(("preview_failed", f"Não foi possível abrir: {exc}"))
+            return
+
+        # A janela pode ter fechado (ou o utilizador cancelado) durante o teste.
+        with self._preview_lock:
+            cancelado = self._closing or self._preview_cancelled
+            if not cancelado:
+                self._preview_proc = proc
+        if cancelado:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            return
+
+        threading.Thread(
+            target=self._preview_stdout_worker, args=(proc,), daemon=True
+        ).start()
+        threading.Thread(
+            target=self._preview_stderr_worker, args=(proc,), daemon=True
+        ).start()
+        self.log("[PREVIEW] Pre-visualizacao aberta (5 fps, sem audio).")
+        self._ui_queue.put(("preview_started", None))
+
+    def _preview_stdout_worker(self, proc: subprocess.Popen) -> None:
+        buffer = b""
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                frames, buffer = extract_jpeg_frames(buffer + chunk)
+                if frames:
+                    # So interessa o frame mais recente; os antigos atrasam.
+                    self._ui_queue.put(("preview_frame", frames[-1]))
+        except Exception as exc:
+            self._preview_errors.append(f"leitura: {exc}")
+        finally:
+            self._ui_queue.put(("preview_end", proc))
+
+    def _preview_stderr_worker(self, proc: subprocess.Popen) -> None:
+        try:
+            for linha in proc.stderr:
+                texto = linha.decode("utf-8", "replace").strip()
+                if texto:
+                    self._preview_errors.append(texto[:300])
+        except Exception:
+            pass
+
+    def _on_preview_started(self) -> None:
+        if self._preview_proc is None:
+            return  # ja foi fechado antes de este aviso chegar
+        self._preview_starting = False
+        self.btn_preview.configure(text="■  Fechar pré-visualização", state="normal")
+        self.preview_status.configure(text="A receber imagens...", text_color="#38d17a")
+
+    def _on_preview_frame(self, frame: bytes) -> None:
+        if self._preview_proc is None:
+            return  # frames atrasados de um preview ja fechado
+        try:
+            imagem = Image.open(io.BytesIO(frame))
+            imagem.load()
+            foto = ctk.CTkImage(light_image=imagem, dark_image=imagem, size=(720, 405))
+            self.preview_label.configure(image=foto, text="")
+            self.preview_photo = foto
+        except Exception as exc:
+            self._preview_errors.append(f"frames: {exc}")
+
+    def _on_preview_failed(self, mensagem: str) -> None:
+        self._preview_starting = False
+        self._preview_proc = None
+        self.btn_preview.configure(
+            text="▶  Abrir pré-visualização",
+            state="disabled" if self._selftest_running else "normal",
+        )
+        self.preview_status.configure(text="Parada.", text_color="#ffb02e")
+        self.footer(f"⚠ {mensagem}")
+        self.log(f"[PREVIEW] {mensagem}", logging.WARNING)
+
+    def _on_preview_end(self, proc: subprocess.Popen) -> None:
+        if proc is not self._preview_proc:
+            return
+        self._preview_proc = None
+        self._preview_starting = False
+        self.preview_photo = None
+        self.preview_label.configure(image=None, text="A pré-visualização parou.")
+        self.btn_preview.configure(
+            text="▶  Abrir pré-visualização",
+            state="disabled" if self._selftest_running else "normal",
+        )
+        self.preview_status.configure(text="Parada.", text_color="#ffb02e")
+        erro = ""
+        while self._preview_errors:
+            linha = self._preview_errors.pop()
+            if linha:
+                erro = linha
+                break
+        self.log(
+            f"[PREVIEW] Parou. {erro}" if erro else "[PREVIEW] Parou.",
+            logging.WARNING,
+        )
+        self.footer("A pré-visualização parou. Veja a consola.")
+
+    def _stop_preview(self, aviso: bool = False, esperar: bool = False) -> None:
+        """Fecha o FFmpeg do preview. esperar=True solta a webcam antes de voltar."""
+        with self._preview_lock:
+            self._preview_cancelled = True
+            proc = self._preview_proc
+            self._preview_proc = None
+        self._preview_starting = False
+        if proc is not None:
+            if esperar:
+                self._kill_preview(proc)
+            else:
+                threading.Thread(
+                    target=self._kill_preview, args=(proc,), daemon=True
+                ).start()
+        try:
+            self.preview_photo = None
+            self.preview_label.configure(image=None, text="Pré-visualização fechada.")
+            self.btn_preview.configure(
+                text="▶  Abrir pré-visualização",
+                state=(
+                    "disabled"
+                    if self.engine.is_running or self._selftest_running
+                    else "normal"
+                ),
+            )
+            self.preview_status.configure(text="Parada.", text_color="#9a9aa5")
+        except Exception:
+            pass
+        if aviso:
+            self.footer("Pré-visualização fechada.")
+
+    @staticmethod
+    def _kill_preview(proc: subprocess.Popen) -> None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    # =====================================================================
     # LIVE: iniciar / parar
     # =====================================================================
     def _start_live_clicked(self) -> None:
@@ -3391,6 +3703,10 @@ class FacebookLiveApp(ctk.CTk):
             messagebox.showerror(APP_NAME, "Preencha a Stream Key do Facebook.")
             return
 
+        # A webcam so pode estar aberta num processo de cada vez: fechar e
+        # esperar que o FFmpeg do preview saia antes de abrir a live.
+        self._stop_preview(esperar=True)
+
         # O motor decide live/ficheiro por este campo.
         self.config["output_mode"] = "file" if file_mode else "live"
         self._live_button_busy = True
@@ -3401,6 +3717,7 @@ class FacebookLiveApp(ctk.CTk):
         self.btn_record.configure(
             state="disabled", text="A iniciar..." if file_mode else "●  Gravar"
         )
+        self.btn_preview.configure(state="disabled")
         if self._webcam_check_needed():
             self.footer("A verificar a webcam antes de iniciar...")
         else:
@@ -3685,6 +4002,14 @@ class FacebookLiveApp(ctk.CTk):
                     )
                 elif kind == "selftest_done":
                     self._on_selftest_done(payload)
+                elif kind == "preview_started":
+                    self._on_preview_started()
+                elif kind == "preview_frame":
+                    self._on_preview_frame(payload)
+                elif kind == "preview_failed":
+                    self._on_preview_failed(str(payload))
+                elif kind == "preview_end":
+                    self._on_preview_end(payload)
                 elif kind == "hint":
                     self.footer(f"⚠ {payload}")
                 elif kind == "upload_done":
@@ -3862,6 +4187,7 @@ class FacebookLiveApp(ctk.CTk):
             pass
 
         self.log("[APP] A encerrar...")
+        self._stop_preview()
         self.sleep_blocker.release()
         self.hotkeys.unregister()
         self.withdraw()

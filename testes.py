@@ -164,6 +164,36 @@ class TestComando(Base):
         self.assertFalse(eng.start())
         self.assertTrue(any("Stream Key em falta" in m for m in logs), logs)
 
+    def test_modo_preview(self) -> None:
+        """O preview usa a mesma imagem, mas sem audio e sem RTMPS."""
+        cmd = app.build_ffmpeg_command(
+            self.cfg(webcam_enabled=True, webcam_device="Cam"),
+            "alerta.txt",
+            "fonte.ttf",
+            "ffmpeg",
+            False,
+            preview=True,
+        )
+        texto = " ".join(cmd)
+        self.assertIn("-f", cmd)
+        self.assertIn("image2pipe", cmd)
+        self.assertIn("mjpeg", cmd)
+        self.assertIn("-an", cmd)
+        self.assertIn("[prev]", texto)
+        self.assertIn("video=Cam", texto)
+        self.assertIn("overlay", texto)
+        self.assertNotIn("anullsrc", texto)
+        self.assertNotIn("rtmps", texto)
+        self.assertNotIn("audio=", texto)
+        self.assertNotIn("-c:a", cmd)
+
+    def test_separa_frames_jpeg(self) -> None:
+        um = b"\xff\xd8AAA\xff\xd9"
+        dois = b"\xff\xd8BBB\xff\xd9"
+        frames, resto = app.extract_jpeg_frames(um + dois + b"\xff\xd8CCC")
+        self.assertEqual(frames, [um, dois])
+        self.assertEqual(resto, b"\xff\xd8CCC")
+
 
 @unittest.skipUnless(FFMPEG, SEM_FFMPEG)
 class TestFicheiro(Base):
