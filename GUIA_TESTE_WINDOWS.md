@@ -331,6 +331,18 @@ apagado). No máximo ocupa cerca de 4 MB.
 Se algo falhar depois de fechar a janela, abra esse ficheiro ou envie-o. Tem
 as mesmas linhas da consola.
 
+**Diagnóstico sem abrir a app.** No CMD, na pasta da app:
+
+```
+"FB Live Streamer.exe" --doctor
+```
+
+Não abre a janela. Testa o FFmpeg, o codificador, o filtro `drawtext`, os
+comandos da live e da pré-visualização, e a escrita na pasta. O resultado
+fica em `doctor.txt`, ao lado do `.exe`. Cada linha tem `[OK]`, `[AVISO]` ou
+`[ERRO]`. O workflow do GitHub corre este teste e os testes automáticos; um
+`[ERRO]` impede a publicação dos artefactos.
+
 ## 11. Segredos no config.json
 
 A Stream Key e o Access Token são gravados cifrados com a proteção do Windows

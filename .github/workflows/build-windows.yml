@@ -76,8 +76,27 @@ jobs:
           if (-not (Test-Path ffmpeg.exe)) { throw "ffmpeg.exe nao foi copiado." }
           Write-Host ("FFmpeg pronto: {0:N1} MB" -f ((Get-Item ffmpeg.exe).Length / 1MB))
 
+      - name: Dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Testes
+        shell: pwsh
+        run: |
+          $env:FFMPEG = (Resolve-Path "ffmpeg.exe").Path
+          python testes.py
+
       - name: Compilar .exe e instalador
         run: python build_windows.py
+
+      - name: Diagnostico do .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\FB Live Streamer.exe" -ArgumentList "--doctor" -Wait -PassThru
+          if (-not (Test-Path "dist\doctor.txt")) { throw "O .exe nao escreveu dist\doctor.txt." }
+          Get-Content "dist\doctor.txt"
+          if ($p.ExitCode -ne 0) { throw "O --doctor falhou (codigo $($p.ExitCode))." }
 
       - name: Confirmar FFmpeg e instalador
         shell: pwsh

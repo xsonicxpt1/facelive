@@ -4260,7 +4260,155 @@ def run_selftest() -> int:
     return 0
 
 
+def run_doctor() -> int:
+    """Verificacoes principais, sem abrir a janela. Escreve doctor.txt.
+
+    Devolve 0 quando nao ha erros. Os avisos nao impedem a app de arrancar.
+    Corre bem num .exe de janela: o resultado fica no ficheiro, porque nao ha
+    consola para mostrar o texto.
+    """
+    linhas: List[Tuple[str, str]] = []
+
+    def registar(nivel: str, texto: str) -> None:
+        linhas.append((nivel, texto))
+
+    registar("INFO", f"{APP_NAME} v{APP_VERSION} - diagnostico")
+    registar("INFO", f"Python {sys.version.split()[0]} em {sys.platform}")
+    registar("INFO", f"Pasta: {APP_DIR}")
+
+    cfg = load_config()
+    if os.path.isfile(CONFIG_FILE):
+        registar("OK", "config.json lido")
+    else:
+        registar("OK", "Sem config.json: primeira execucao")
+
+    exe = resolve_ffmpeg(cfg)
+    ffmpeg_ok = False
+    if not exe:
+        registar("ERRO", "FFmpeg nao encontrado.")
+    elif os.path.sep in exe and not os.path.isfile(exe):
+        registar("ERRO", f"FFmpeg em falta: {exe}")
+    else:
+        try:
+            resultado = subprocess.run(
+                [exe, "-hide_banner", "-version"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=30,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            texto = resultado.stdout.decode("utf-8", "replace").strip()
+            if resultado.returncode == 0 and "ffmpeg version" in texto.lower():
+                ffmpeg_ok = True
+                registar("OK", f"FFmpeg: {texto.splitlines()[0][:150]}")
+            else:
+                registar("ERRO", "FFmpeg nao respondeu ao -version.")
+        except Exception as exc:
+            registar("ERRO", f"FFmpeg nao arrancou: {exc}")
+
+    if ffmpeg_ok:
+        erro_cpu = check_encoder(CPU_ENCODER, exe)
+        if erro_cpu:
+            registar("ERRO", f"Codificador CPU (libx264) falhou: {erro_cpu}")
+        else:
+            registar("OK", "Codificador CPU (libx264) funciona")
+
+        escolhido = str(cfg.get("encoder") or DEFAULT_ENCODER)
+        erro_hw = check_encoder(escolhido, exe)
+        if erro_hw:
+            registar(
+                "AVISO", f"'{escolhido}' falhou ({erro_hw}). A app usa CPU."
+            )
+        else:
+            registar("OK", f"Codificador escolhido: {escolhido}")
+
+        try:
+            resultado = subprocess.run(
+                [exe, "-hide_banner", "-h", "filter=drawtext"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=20,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            if resultado.returncode == 0 and b"drawtext" in resultado.stdout.lower():
+                registar("OK", "Filtro drawtext disponivel")
+            else:
+                registar("ERRO", "O FFmpeg nao tem o filtro drawtext.")
+        except Exception as exc:
+            registar("ERRO", f"Nao foi possivel testar o drawtext: {exc}")
+
+    fonte = pick_font(cfg)
+    if not os.path.isfile(fonte):
+        registar("AVISO", f"Fonte do alerta em falta: {fonte}")
+    try:
+        cmd = build_ffmpeg_command(cfg, ALERT_FILE, fonte, exe, True)
+        if "-filter_complex" in cmd and "-map" in cmd:
+            registar("OK", "Comando da live gerado")
+        else:
+            registar("ERRO", "Comando da live incompleto")
+        cmd_preview = build_ffmpeg_command(
+            cfg, ALERT_FILE, fonte, exe, True, preview=True
+        )
+        if "image2pipe" in cmd_preview:
+            registar("OK", "Comando da pre-visualizacao gerado")
+        else:
+            registar("ERRO", "Comando da pre-visualizacao incompleto")
+    except Exception as exc:
+        registar("ERRO", f"Comando FFmpeg: {exc}")
+
+    try:
+        fd, temporario = tempfile.mkstemp(prefix="fbdoctor_", suffix=".tmp", dir=APP_DIR)
+        os.close(fd)
+        os.remove(temporario)
+        registar("OK", "Pasta do programa permite escrita")
+    except Exception as exc:
+        registar("ERRO", f"Pasta do programa sem escrita: {exc}")
+
+    try:
+        importlib.import_module("zmq")
+        registar("OK", "pyzmq instalado (mute no audio enviado)")
+    except Exception:
+        registar("AVISO", "pyzmq em falta: o mute fica so no Windows")
+
+    icone = os.path.join(getattr(sys, "_MEIPASS", APP_DIR), "fblive.ico")
+    if os.path.isfile(icone):
+        registar("OK", "Icone incluido")
+    else:
+        registar("AVISO", "Icone nao encontrado no pacote")
+
+    if not str(cfg.get("stream_key") or "").strip():
+        registar("AVISO", "Stream Key vazia (normal no primeiro arranque)")
+
+    erros = sum(1 for nivel, _ in linhas if nivel == "ERRO")
+    avisos = sum(1 for nivel, _ in linhas if nivel == "AVISO")
+    titulo = f"{APP_NAME} v{APP_VERSION} - diagnostico"
+    corpo = [titulo, "=" * len(titulo), ""]
+    corpo += [f"[{nivel}] {texto}" for nivel, texto in linhas]
+    corpo += ["", f"Resultado: {erros} erro(s), {avisos} aviso(s)."]
+
+    destino = os.path.join(APP_DIR, "doctor.txt")
+    try:
+        with open(destino, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(corpo) + "\n")
+    except Exception:
+        destino = os.path.join(tempfile.gettempdir(), "doctor.txt")
+        try:
+            with open(destino, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(corpo) + "\n")
+        except Exception:
+            destino = ""
+
+    if sys.stdout is not None:
+        print("\n".join(corpo))
+        if destino:
+            print(f"\nRelatorio: {destino}")
+
+    return 1 if erros else 0
+
+
 def main() -> int:
+    if "--doctor" in sys.argv:
+        return run_doctor()
     if "--check" in sys.argv or "--selftest" in sys.argv:
         return run_selftest()
 
