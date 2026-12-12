@@ -1,1 +1,20 @@
 @import "tailwindcss";
+
+/* Custom dark scrollbar matching FB Live Streamer desktop window */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #101014;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b2b36;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3b3b4a;
+}

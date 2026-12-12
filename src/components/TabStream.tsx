@@ -1,0 +1,519 @@
+import { useState } from 'react';
+import { Eye, EyeOff, FolderOpen, RefreshCw, FlaskConical, Wifi, Play, Circle, Square, Mic } from 'lucide-react';
+import {
+  ENCODERS,
+  MAX_GAIN,
+  RESOLUTIONS,
+  WEBCAM_POSITIONS,
+  type MediaDeviceOption,
+  type StreamRunState,
+  type StreamerConfig,
+  type WebcamPosition,
+} from '../types/streamer';
+import { audioLevelPercent, formatLevelText } from '../utils/streamHelpers';
+
+interface TabStreamProps {
+  config: StreamerConfig;
+  onChangeConfig: <K extends keyof StreamerConfig>(key: K, value: StreamerConfig[K]) => void;
+  onSaveConfig: () => void;
+  onReloadConfig: () => void;
+  audioDevices: MediaDeviceOption[];
+  videoDevices: MediaDeviceOption[];
+  onRefreshDevices: () => void;
+  onMicDeviceSelected: (deviceId: string) => void;
+  runState: StreamRunState;
+  busy: boolean;
+  selftestRunning: boolean;
+  uploadTesting: boolean;
+  onStartLive: () => void;
+  onStartRecord: () => void;
+  onStop: () => void;
+  onSelfTest: () => void;
+  onUploadTest: () => void;
+  micMuted: boolean;
+  onToggleMic: () => void;
+  micPeak: number | null;
+  gamePeak: number | null;
+  micSilentWarn: boolean;
+  gameSilentWarn: boolean;
+  onVolumeChange: (channel: 'mic' | 'jogo', val: number) => void;
+  webcamPhotoUrl: string | null;
+  encoderInUse: string;
+}
+
+export function TabStream({
+  config,
+  onChangeConfig,
+  onSaveConfig,
+  onReloadConfig,
+  audioDevices,
+  videoDevices,
+  onRefreshDevices,
+  onMicDeviceSelected,
+  runState,
+  busy,
+  selftestRunning,
+  uploadTesting,
+  onStartLive,
+  onStartRecord,
+  onStop,
+  onSelfTest,
+  onUploadTest,
+  micMuted,
+  onToggleMic,
+  micPeak,
+  gamePeak,
+  micSilentWarn,
+  gameSilentWarn,
+  onVolumeChange,
+  webcamPhotoUrl,
+  encoderInUse,
+}: TabStreamProps) {
+  const [showKey, setShowKey] = useState(false);
+
+  const isRunning = runState !== 'stopped';
+  const controlsDisabled = isRunning || selftestRunning || busy;
+
+  const micPct = Math.round(config.mic_volume * 100);
+  const gamePct = Math.round(config.game_volume * 100);
+  const micBarPct = micMuted ? 0 : Math.round(audioLevelPercent(micPeak) * 100);
+  const gameBarPct = Math.round(audioLevelPercent(gamePeak) * 100);
+
+  const silenceWarnings: string[] = [];
+  if (micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
+  if (gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
+      {/* Coluna esquerda: Stream Key e Dispositivos */}
+      <div className="overflow-y-auto pr-1 space-y-3">
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">
+            Stream Key do Facebook
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              type={showKey ? 'text' : 'password'}
+              value={config.stream_key}
+              onChange={(e) => onChangeConfig('stream_key', e.target.value)}
+              placeholder="FB-xxxx-xxxx-xxxx"
+              className="flex-1 bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowKey((s) => !s)}
+              title={showKey ? 'Ocultar Stream Key' : 'Mostrar Stream Key'}
+              className="w-10 flex items-center justify-center bg-[#2f6fed] hover:bg-[#3a7bf0] rounded-md text-white cursor-pointer transition-colors"
+            >
+              {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          <div className="flex gap-2 mt-2">
+            <button
+              type="button"
+              onClick={onSaveConfig}
+              className="px-4 py-1.5 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+            >
+              Guardar config
+            </button>
+            <button
+              type="button"
+              onClick={onReloadConfig}
+              className="px-4 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+            >
+              Recarregar
+            </button>
+          </div>
+        </div>
+
+        {/* Microfone */}
+        <div className="pt-1">
+          <label className="block text-sm font-bold text-white mb-1">Microfone</label>
+          <select
+            value={config.mic_device}
+            onChange={(e) => {
+              onChangeConfig('mic_device', e.target.value);
+              onMicDeviceSelected(e.target.value);
+            }}
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
+          >
+            <option value="">(nenhum)</option>
+            {audioDevices.map((dev) => (
+              <option key={dev.deviceId} value={dev.deviceId}>
+                {dev.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Áudio do sistema / Desktop */}
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">
+            Áudio do sistema / Desktop
+          </label>
+          <select
+            value={config.desktop_device}
+            onChange={(e) => onChangeConfig('desktop_device', e.target.value)}
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
+          >
+            <option value="Áudio do ecrã / separador (WebRTC)">
+              Áudio do ecrã / separador (WebRTC)
+            </option>
+            <option value="">(nenhum)</option>
+            {audioDevices.map((dev) => (
+              <option key={dev.deviceId} value={dev.label}>
+                {dev.label}
+              </option>
+            ))}
+          </select>
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed mt-1">
+            Nota: no navegador, o áudio do jogo/sistema é capturado ao partilhar o ecrã ou separador
+            (marque &ldquo;Partilhar áudio&rdquo; na janela do navegador).
+          </p>
+        </div>
+
+        {/* Webcam */}
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">Webcam</label>
+          <select
+            value={config.webcam_device}
+            onChange={(e) => onChangeConfig('webcam_device', e.target.value)}
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
+          >
+            <option value="">(nenhuma)</option>
+            {videoDevices.map((dev) => (
+              <option key={dev.deviceId} value={dev.deviceId}>
+                {dev.label}
+              </option>
+            ))}
+          </select>
+
+          <label className="inline-flex items-center gap-2 mt-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={config.webcam_enabled}
+              onChange={(e) => onChangeConfig('webcam_enabled', e.target.checked)}
+              className="w-4 h-4 accent-[#2f6fed] rounded cursor-pointer"
+            />
+            <span className="text-sm text-white">Ativar Webcam</span>
+          </label>
+        </div>
+
+        {/* Posição da webcam */}
+        <div>
+          <label className="block text-xs font-medium text-[#d5d5dd] mb-1">
+            Posição da webcam no ecrã
+          </label>
+          <select
+            value={config.webcam_position}
+            onChange={(e) => onChangeConfig('webcam_position', e.target.value as WebcamPosition)}
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
+          >
+            {WEBCAM_POSITIONS.map((pos) => (
+              <option key={pos} value={pos}>
+                {pos}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefreshDevices}
+          className="w-full py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] text-white text-sm font-medium rounded-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>Procurar dispositivos</span>
+        </button>
+
+        {/* Ficheiro de gravação */}
+        <div className="pt-2">
+          <label className="block text-sm font-bold text-white mb-1">
+            Ficheiro de gravação
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              disabled={isRunning}
+              value={config.output_file}
+              onChange={(e) => onChangeConfig('output_file', e.target.value)}
+              placeholder="teste_stream.webm"
+              className="flex-1 bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] disabled:opacity-50 focus:outline-none focus:border-[#2f6fed]"
+            />
+            <button
+              type="button"
+              disabled={isRunning}
+              onClick={() => {
+                const base = config.output_file.trim() || 'teste_stream.webm';
+                const next = base.endsWith('.webm') ? 'gravacao_live.webm' : 'teste_stream.webm';
+                onChangeConfig('output_file', next);
+              }}
+              title="Alternar nome predefinido do ficheiro"
+              className="w-10 flex items-center justify-center bg-[#2f6fed] hover:bg-[#3a7bf0] disabled:opacity-50 rounded-md text-white cursor-pointer transition-colors"
+            >
+              <FolderOpen className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed mt-1">
+            O botão &lsquo;● Gravar&rsquo; não precisa de Stream Key nem ligação ao Facebook. Serve
+            para testar webcam, microfone e alertas (F11).
+          </p>
+        </div>
+
+        {/* Testes rápidos */}
+        <div className="space-y-1.5 pt-1">
+          <button
+            type="button"
+            disabled={controlsDisabled || uploadTesting}
+            onClick={onSelfTest}
+            className="w-full py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] disabled:opacity-50 text-white text-sm font-medium rounded-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <FlaskConical className="w-4 h-4" />
+            <span>{selftestRunning ? 'A testar...' : 'Testar tudo (10 s)'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={controlsDisabled || uploadTesting}
+            onClick={onUploadTest}
+            className="w-full py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] disabled:opacity-50 text-white text-sm font-medium rounded-md flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <Wifi className="w-4 h-4" />
+            <span>{uploadTesting ? 'A medir...' : 'Testar upload'}</span>
+          </button>
+        </div>
+
+        {/* Foto de teste da webcam */}
+        <div className="pt-1 pb-2">
+          <label className="block text-sm font-bold text-white mb-1.5">
+            Foto de teste da webcam
+          </label>
+          <div className="h-[170px] bg-[#15151b] border border-white/5 rounded-xl flex items-center justify-center overflow-hidden">
+            {webcamPhotoUrl ? (
+              <img
+                src={webcamPhotoUrl}
+                alt="Foto de teste da webcam"
+                className="h-full w-auto object-contain rounded"
+              />
+            ) : (
+              <span className="text-xs text-[#9a9aa5] px-4 text-center">
+                A foto aparece aqui ao iniciar a live ou gravação com webcam.
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Coluna direita: Qualidade, Encoder, Controlos e Mixer */}
+      <div className="bg-[#1c1c23] rounded-2xl p-4 sm:p-5 flex flex-col justify-between border border-white/5">
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-bold text-white mb-1.5">Qualidade</label>
+            <select
+              disabled={isRunning}
+              value={config.resolution}
+              onChange={(e) => onChangeConfig('resolution', e.target.value)}
+              className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-[#2f6fed]"
+            >
+              {Object.keys(RESOLUTIONS).map((res) => (
+                <option key={res} value={res}>
+                  {res}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-sm font-bold text-white">Codificador de hardware</label>
+              {encoderInUse && (
+                <span className="text-[11px] text-[#8a8a95]">A usar: {encoderInUse}</span>
+              )}
+            </div>
+            <select
+              disabled={isRunning}
+              value={config.encoder}
+              onChange={(e) => onChangeConfig('encoder', e.target.value)}
+              className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white disabled:opacity-60 focus:outline-none focus:border-[#2f6fed]"
+            >
+              {Object.keys(ENCODERS).map((enc) => (
+                <option key={enc} value={enc}>
+                  {enc}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Botões Iniciar / Gravar / Parar */}
+          <div className="space-y-2 pt-2">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                onClick={onStartLive}
+                className="h-14 bg-[#1f9d55] hover:bg-[#25b463] disabled:opacity-45 text-white font-bold text-base rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>{busy && runState === 'stopped' ? 'A iniciar...' : 'Iniciar Live'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                onClick={onStartRecord}
+                className="h-14 bg-[#2f6fed] hover:bg-[#3a7bf0] disabled:opacity-45 text-white font-bold text-base rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Circle className="w-3.5 h-3.5 fill-current" />
+                <span>Gravar</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={!isRunning || busy}
+              onClick={onStop}
+              className="w-full h-11 bg-[#b02a2a] hover:bg-[#c73333] disabled:opacity-40 text-white font-bold text-sm rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>
+                {runState === 'recording'
+                  ? 'Parar Gravação'
+                  : runState === 'live'
+                    ? 'Parar Live'
+                    : 'Parar'}
+              </span>
+            </button>
+          </div>
+
+          {/* Caixa do Microfone */}
+          <div className="bg-[#15151b] rounded-xl p-4 border border-white/5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-white">Microfone</span>
+              <span
+                className={`text-xs font-bold ${micMuted ? 'text-[#ff5a5a]' : 'text-[#38d17a]'}`}
+              >
+                {micMuted ? '● MUTADO' : '● ATIVO'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleMic}
+              className={`w-full h-11 rounded-lg font-semibold text-sm text-white flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                micMuted ? 'bg-[#b02a2a] hover:bg-[#c73333]' : 'bg-[#2f6fed] hover:bg-[#3a7bf0]'
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+              <span>{micMuted ? 'Ativar Microfone  (F10)' : 'Mutar Microfone  (F10)'}</span>
+            </button>
+
+            <p className="text-[11px] text-[#38d17a]">
+              Mute no áudio enviado: GARANTIDO (aplicado diretamente no mixer Web Audio).
+            </p>
+          </div>
+
+          {/* Níveis e volumes */}
+          <div className="bg-[#15151b] rounded-xl p-4 border border-white/5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-white">Níveis e volumes</span>
+              <span
+                className={`text-[11px] font-medium ${
+                  runState === 'live' ? 'text-[#38d17a]' : 'text-[#8a8a95]'
+                }`}
+              >
+                {runState === 'live' ? 'ao vivo' : 'parado'}
+              </span>
+            </div>
+
+            {/* Microfone row */}
+            <div className="grid grid-cols-[100px_1fr_72px] items-center gap-3">
+              <span className="text-xs text-[#d5d5dd]">Microfone</span>
+              <div className="space-y-1">
+                <div className="h-2 w-full bg-[#24242e] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      micMuted
+                        ? 'bg-[#8a8a95]'
+                        : micSilentWarn
+                          ? 'bg-[#ffb02e]'
+                          : micPeak === null
+                            ? 'bg-[#8a8a95]'
+                            : 'bg-[#38d17a]'
+                    }`}
+                    style={{ width: `${micBarPct}%` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_GAIN}
+                  step={0.05}
+                  value={config.mic_volume}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    onChangeConfig('mic_volume', v);
+                    onVolumeChange('mic', v);
+                  }}
+                  className="w-full accent-[#2f6fed] h-1.5 cursor-pointer"
+                />
+              </div>
+              <div className="text-[10px] text-right text-[#d5d5dd] leading-tight tabular-nums">
+                <div>{micPct}%</div>
+                <div className={micMuted ? 'text-[#ff5a5a] font-semibold' : 'text-[#9a9aa5]'}>
+                  {micMuted ? 'MUDO' : formatLevelText(micPeak)}
+                </div>
+              </div>
+            </div>
+
+            {/* Jogo / sistema row */}
+            <div className="grid grid-cols-[100px_1fr_72px] items-center gap-3">
+              <span className="text-xs text-[#d5d5dd]">Jogo / sistema</span>
+              <div className="space-y-1">
+                <div className="h-2 w-full bg-[#24242e] rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-100 ${
+                      gameSilentWarn
+                        ? 'bg-[#ffb02e]'
+                        : gamePeak === null
+                          ? 'bg-[#8a8a95]'
+                          : 'bg-[#38d17a]'
+                    }`}
+                    style={{ width: `${gameBarPct}%` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={MAX_GAIN}
+                  step={0.05}
+                  value={config.game_volume}
+                  onChange={(e) => {
+                    const v = parseFloat(e.target.value);
+                    onChangeConfig('game_volume', v);
+                    onVolumeChange('jogo', v);
+                  }}
+                  className="w-full accent-[#2f6fed] h-1.5 cursor-pointer"
+                />
+              </div>
+              <div className="text-[10px] text-right text-[#d5d5dd] leading-tight tabular-nums">
+                <div>{gamePct}%</div>
+                <div className="text-[#9a9aa5]">{formatLevelText(gamePeak)}</div>
+              </div>
+            </div>
+
+            {silenceWarnings.length > 0 && (
+              <p className="text-[11px] text-[#ffb02e] font-medium">
+                {silenceWarnings.join('    ')}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <p className="text-[11px] text-[#9a9aa5] pt-3">
+          Atalhos (com janela focada): F9 Iniciar/Parar • F10 Microfone • F11 Alerta de teste
+        </p>
+      </div>
+    </div>
+  );
+}

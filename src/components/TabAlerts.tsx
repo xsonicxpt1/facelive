@@ -1,0 +1,233 @@
+import { useRef, useState } from 'react';
+import { Bell, Eye, EyeOff, Music } from 'lucide-react';
+import type { ApiMonitorStatus, StreamerConfig } from '../types/streamer';
+import { formatAge } from '../utils/streamHelpers';
+
+interface TabAlertsProps {
+  config: StreamerConfig;
+  onChangeConfig: <K extends keyof StreamerConfig>(key: K, value: StreamerConfig[K]) => void;
+  onSelectSoundFile: (file: File | null) => void;
+  onTestAlert: () => void;
+  apiStatus: ApiMonitorStatus;
+}
+
+export function TabAlerts({
+  config,
+  onChangeConfig,
+  onSelectSoundFile,
+  onTestAlert,
+  apiStatus,
+}: TabAlertsProps) {
+  const [showToken, setShowToken] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const now = Date.now();
+  let apiText = 'API: à espera da live.';
+  let apiColor = 'text-[#9a9aa5]';
+
+  if (apiStatus.tokenError) {
+    apiText = 'API: token inválido ou expirado. Gere um token novo no Graph API Explorer.';
+    apiColor = 'text-[#ff5a5a]';
+  } else if (!apiStatus.running) {
+    if (apiStatus.lastOkAt) {
+      apiText = `API: parada. Última leitura OK há ${formatAge((now - apiStatus.lastOkAt) / 1000)}.`;
+    } else {
+      apiText = 'API: parada.';
+    }
+  } else if (!apiStatus.lastOkAt) {
+    apiText = apiStatus.lastError
+      ? 'API: sem leitura OK. Veja a consola.'
+      : 'API: à espera da primeira leitura...';
+    apiColor = 'text-[#ffb02e]';
+  } else {
+    const ageSec = (now - apiStatus.lastOkAt) / 1000;
+    if (ageSec <= 15) {
+      apiText = `API: OK — última leitura há ${formatAge(ageSec)}.`;
+      apiColor = 'text-[#38d17a]';
+    } else {
+      apiText = `API: sem leitura recente (última há ${formatAge(ageSec)}).`;
+      apiColor = 'text-[#ffb02e]';
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full">
+      {/* Coluna esquerda: Graph API & tipos de alerta */}
+      <div className="space-y-3">
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">
+            Facebook Access Token
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              type={showToken ? 'text' : 'password'}
+              value={config.access_token}
+              onChange={(e) => onChangeConfig('access_token', e.target.value)}
+              placeholder="EAA..."
+              className="flex-1 bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowToken((s) => !s)}
+              className="w-10 flex items-center justify-center bg-[#2f6fed] hover:bg-[#3a7bf0] rounded-md text-white cursor-pointer transition-colors"
+              title={showToken ? 'Ocultar token' : 'Mostrar token'}
+            >
+              {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">Live Video ID</label>
+          <input
+            type="text"
+            value={config.live_video_id}
+            onChange={(e) => onChangeConfig('live_video_id', e.target.value)}
+            placeholder="Ex.: 123456789012345"
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-bold text-white mb-1">Page ID (opcional)</label>
+          <input
+            type="text"
+            value={config.page_id}
+            onChange={(e) => onChangeConfig('page_id', e.target.value)}
+            placeholder="Detetado automaticamente se vazio"
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+          />
+        </div>
+
+        <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+          Obtenha o token em developers.facebook.com/tools/explorer
+          <br />
+          Permissões: pages_read_engagement, pages_read_user_content, read_insights, publish_video.
+        </p>
+
+        <div className="pt-2 space-y-2">
+          <div className="text-sm font-bold text-white">Tipos de alerta</div>
+
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={config.alert_followers}
+              onChange={(e) => onChangeConfig('alert_followers', e.target.checked)}
+              className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+            />
+            <span className="text-sm text-white">Novos Seguidores (Followers)</span>
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={config.alert_supporters}
+              onChange={(e) => onChangeConfig('alert_supporters', e.target.checked)}
+              className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+            />
+            <span className="text-sm text-white">Subscrições / Apoiantes (Supporters)</span>
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={config.alert_stars}
+              onChange={(e) => onChangeConfig('alert_stars', e.target.checked)}
+              className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+            />
+            <span className="text-sm text-white">Estrelas (Facebook Stars)</span>
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={config.alert_engagement}
+              onChange={(e) => onChangeConfig('alert_engagement', e.target.checked)}
+              className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+            />
+            <span className="text-sm text-white">Partilhas (Shares) e Gostos/Reações (Likes)</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Coluna direita: Som e teste */}
+      <div className="bg-[#1c1c23] rounded-2xl p-4 sm:p-5 border border-white/5 space-y-4">
+        <div>
+          <label className="block text-sm font-bold text-white mb-1.5">Som do alerta</label>
+          <input
+            type="text"
+            readOnly
+            value={config.alert_sound}
+            placeholder="Nenhum ficheiro selecionado"
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none"
+          />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".mp3,.wav,.ogg,audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              if (file) {
+                onSelectSoundFile(file);
+                onChangeConfig('alert_sound', file.name);
+              }
+            }}
+          />
+          <div className="flex gap-2 mt-2">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-4 py-1.5 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Music className="w-3.5 h-3.5" />
+              <span>Escolher .mp3/.wav</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectSoundFile(null);
+                onChangeConfig('alert_sound', '');
+                if (fileInputRef.current) fileInputRef.current.value = '';
+              }}
+              className="px-4 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+            >
+              Limpar
+            </button>
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2.5 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={config.alert_sound_enabled}
+            onChange={(e) => onChangeConfig('alert_sound_enabled', e.target.checked)}
+            className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+          />
+          <span className="text-sm text-white">Reproduzir som nos alertas</span>
+        </label>
+
+        <p className="text-[11px] text-[#9a9aa5]">
+          O banner aparece no topo do vídeo durante 5 segundos.
+        </p>
+
+        <button
+          type="button"
+          onClick={onTestAlert}
+          className="w-full h-12 bg-[#8a4bf0] hover:bg-[#9a5cf5] text-white font-bold text-sm rounded-lg flex items-center justify-center gap-2 cursor-pointer transition-colors"
+        >
+          <Bell className="w-4 h-4" />
+          <span>Testar Alerta  (F11)</span>
+        </button>
+
+        <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+          A monitorização usa a Graph API a cada 3 segundos e evita duplicados com IDs guardados em
+          memória. Stars e Apoiantes dependem das permissões do token; se a Meta recusar, o programa
+          deteta as estrelas nos comentários da live.
+        </p>
+
+        <p className={`text-xs font-bold ${apiColor}`}>{apiText}</p>
+      </div>
+    </div>
+  );
+}

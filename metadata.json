@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
-  "requestFramePermissions": [],
+  "name": "FB Live Streamer",
+  "description": "Transmissão pessoal de videojogos para o Facebook Live com pré-visualização, gravação local, mistura de áudio e alertas em tempo real.",
+  "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

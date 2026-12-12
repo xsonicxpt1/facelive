@@ -1,0 +1,495 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import dotenv from 'dotenv';
+import express, { type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+
+dotenv.config();
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3000);
+const HOST = '0.0.0.0';
+
+const RESOLUTIONS: Record<
+  string,
+  { width: number; height: number; fps: number; bitrate: number; gop: number; font: number }
+> = {
+  '720p 30fps (2500 kbps)': { width: 1280, height: 720, fps: 30, bitrate: 2500, gop: 60, font: 34 },
+  '720p 60fps (3500 kbps)': { width: 1280, height: 720, fps: 60, bitrate: 3500, gop: 120, font: 34 },
+  '1080p 60fps (4500 kbps)': { width: 1920, height: 1080, fps: 60, bitrate: 4500, gop: 120, font: 46 },
+};
+
+const ENCODER_CODECS: Record<string, string> = {
+  'NVIDIA NVENC (h264_nvenc)': 'h264_nvenc',
+  'AMD AMF (h264_amf)': 'h264_amf',
+  'CPU (libx264)': 'libx264',
+};
+
+const WEBCAM_POSITIONS: Record<string, [string, string]> = {
+  'Canto Inferior Direito': ['W-w-40', 'H-h-40'],
+  'Canto Inferior Esquerdo': ['40', 'H-h-40'],
+  'Canto Superior Direito': ['W-w-40', '40'],
+  'Canto Superior Esquerdo': ['40', '40'],
+};
+
+interface HealthInfo {
+  ok: boolean;
+  ffmpegAvailable: boolean;
+  ffmpegVersion: string | null;
+  azmqSupported: boolean;
+  runtime: string;
+}
+
+let cachedHealth: HealthInfo | null = null;
+
+async function checkServerFfmpeg(): Promise<HealthInfo> {
+  if (cachedHealth) {
+    return cachedHealth;
+  }
+  let ffmpegAvailable = false;
+  let ffmpegVersion: string | null = null;
+  let azmqSupported = false;
+
+  try {
+    const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-version'], { timeout: 5000 });
+    const firstLine = stdout.split(/\r?\n/)[0]?.trim() || '';
+    if (firstLine.toLowerCase().includes('ffmpeg version')) {
+      ffmpegAvailable = true;
+      ffmpegVersion = firstLine.slice(0, 120);
+    }
+  } catch {
+    ffmpegAvailable = false;
+  }
+
+  if (ffmpegAvailable) {
+    try {
+      const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-h', 'filter=azmq'], {
+        timeout: 5000,
+      });
+      azmqSupported = stdout.includes('azmq') && stdout.includes('bind_address');
+    } catch {
+      azmqSupported = false;
+    }
+  }
+
+  cachedHealth = {
+    ok: true,
+    ffmpegAvailable,
+    ffmpegVersion,
+    azmqSupported,
+    runtime: 'Node.js + WebRTC/Canvas',
+  };
+  return cachedHealth;
+}
+
+interface GraphErrorPayload {
+  error?: {
+    message?: string;
+    code?: number;
+  };
+}
+
+async function fetchGraph(
+  version: string,
+  graphPath: string,
+  params: Record<string, string>,
+  token: string,
+  endpointKey: string,
+  broken: Set<string>,
+): Promise<{
+  data: Record<string, unknown> | null;
+  tokenError: boolean;
+  lastError: string;
+  brokenReason?: string;
+  okRead: boolean;
+}> {
+  if (!token || broken.has(endpointKey)) {
+    return { data: null, tokenError: false, lastError: '', okRead: false };
+  }
+
+  const cleanVersion = (version || 'v21.0').trim().replace(/^\/+|\/+$/g, '');
+  const cleanPath = graphPath.replace(/^\/+/, '');
+  const search = new URLSearchParams({ ...params, access_token: token });
+  const url = `https://graph.facebook.com/${cleanVersion}/${cleanPath}?${search.toString()}`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (resp.status === 200) {
+      const json = (await resp.json()) as Record<string, unknown>;
+      return { data: json, tokenError: false, lastError: '', okRead: true };
+    }
+
+    let errObj: { message?: string; code?: number } = {};
+    let rawText = '';
+    try {
+      const parsed = (await resp.json()) as GraphErrorPayload;
+      errObj = parsed.error || {};
+    } catch {
+      rawText = await resp.text().catch(() => '');
+    }
+
+    const message = String(errObj.message || rawText.slice(0, 200) || `HTTP ${resp.status}`);
+    const code = typeof errObj.code === 'number' ? errObj.code : 0;
+
+    if (resp.status === 401 || [102, 190, 463, 467].includes(code)) {
+      return {
+        data: null,
+        tokenError: true,
+        lastError: 'Token inválido ou expirado.',
+        okRead: false,
+      };
+    }
+
+    if ([400, 403, 404].includes(resp.status)) {
+      broken.add(endpointKey);
+      return {
+        data: null,
+        tokenError: false,
+        lastError: '',
+        brokenReason: `[API] ${endpointKey} indisponível (${resp.status}): ${message}`,
+        okRead: false,
+      };
+    }
+
+    return {
+      data: null,
+      tokenError: false,
+      lastError: `${endpointKey} HTTP ${resp.status}: ${message}`,
+      okRead: false,
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      data: null,
+      tokenError: false,
+      lastError: `Falha de rede (${endpointKey}): ${detail}`,
+      okRead: false,
+    };
+  }
+}
+
+async function createAppServer(): Promise<void> {
+  const app = express();
+
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    const health = await checkServerFfmpeg();
+    res.json(health);
+  });
+
+  // Upload speed test endpoint (measures real browser -> server upload throughput)
+  app.post('/api/upload-test', (req: Request, res: Response) => {
+    let bytes = 0;
+    const started = Date.now();
+    req.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+    });
+    req.on('end', () => {
+      const elapsedMs = Math.max(1, Date.now() - started);
+      res.json({ ok: true, bytes, elapsedMs });
+    });
+    req.on('error', () => {
+      res.status(400).json({ ok: false, error: 'Erro ao ler upload de teste.' });
+    });
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+
+  // Server-side proxy for Facebook Graph API polling
+  app.post('/api/graph/poll', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      accessToken?: string;
+      liveVideoId?: string;
+      pageId?: string;
+      graphVersion?: string;
+      brokenEndpoints?: string[];
+      alerts?: {
+        followers?: boolean;
+        supporters?: boolean;
+        stars?: boolean;
+        engagement?: boolean;
+      };
+    };
+
+    const accessToken = String(body.accessToken || '').trim();
+    const liveVideoId = String(body.liveVideoId || '').trim();
+    let pageId = String(body.pageId || '').trim();
+    const graphVersion = String(body.graphVersion || 'v21.0').trim();
+    const broken = new Set<string>(Array.isArray(body.brokenEndpoints) ? body.brokenEndpoints : []);
+    const alerts = body.alerts || {};
+
+    if (!accessToken || !liveVideoId) {
+      res.status(400).json({
+        ok: false,
+        tokenError: false,
+        lastError: 'Access Token ou Live Video ID em falta.',
+      });
+      return;
+    }
+
+    let tokenError = false;
+    let lastError = '';
+    let anyOkRead = false;
+    let detectedPageId = pageId;
+    let pageName = '';
+    const logs: Array<{ message: string; level: 'info' | 'warning' | 'error' }> = [];
+
+    const recordResult = (result: Awaited<ReturnType<typeof fetchGraph>>) => {
+      if (result.okRead) anyOkRead = true;
+      if (result.tokenError) tokenError = true;
+      if (result.lastError) lastError = result.lastError;
+      if (result.brokenReason) logs.push({ message: result.brokenReason, level: 'warning' });
+    };
+
+    // 1. Auto-detect Page ID if empty
+    if (!pageId) {
+      const fromRes = await fetchGraph(
+        graphVersion,
+        liveVideoId,
+        { fields: 'from{id,name}' },
+        accessToken,
+        'video_from',
+        broken,
+      );
+      recordResult(fromRes);
+      const fromObj = (fromRes.data?.from as { id?: string; name?: string } | undefined) || undefined;
+      if (fromObj?.id) {
+        pageId = String(fromObj.id);
+        detectedPageId = pageId;
+        pageName = String(fromObj.name || pageId);
+      }
+    }
+
+    // 2. Followers
+    let followersCount: number | null = null;
+    if (alerts.followers !== false && pageId && !tokenError) {
+      const folRes = await fetchGraph(
+        graphVersion,
+        pageId,
+        { fields: 'followers_count' },
+        accessToken,
+        'followers',
+        broken,
+      );
+      recordResult(folRes);
+      if (folRes.data && 'followers_count' in folRes.data) {
+        followersCount = Number(folRes.data.followers_count || 0);
+      }
+    }
+
+    // 3. Shares
+    let sharesCount: number | null = null;
+    if (alerts.engagement !== false && !tokenError) {
+      const sharesRes = await fetchGraph(
+        graphVersion,
+        liveVideoId,
+        { fields: 'shares' },
+        accessToken,
+        'shares',
+        broken,
+      );
+      recordResult(sharesRes);
+      const sharesObj = sharesRes.data?.shares as { count?: number } | undefined;
+      if (sharesObj && typeof sharesObj.count === 'number') {
+        sharesCount = sharesObj.count;
+      } else if (sharesRes.data && 'shares' in sharesRes.data) {
+        sharesCount = Number(sharesObj?.count || 0);
+      }
+    }
+
+    // 4. Reactions
+    let reactions: Array<{ id: string; name: string; type: string }> = [];
+    if (alerts.engagement !== false && !tokenError) {
+      const reactRes = await fetchGraph(
+        graphVersion,
+        `${liveVideoId}/reactions`,
+        { fields: 'id,type,name', limit: '50' },
+        accessToken,
+        'reactions',
+        broken,
+      );
+      recordResult(reactRes);
+      const list = Array.isArray(reactRes.data?.data) ? reactRes.data.data : [];
+      reactions = list.map((item: Record<string, unknown>) => ({
+        id: String(item.id || ''),
+        name: String(item.name || 'Alguém'),
+        type: String(item.type || 'LIKE'),
+      }));
+    }
+
+    // 5. Comments
+    let comments: Array<{ id: string; author: string; message: string }> = [];
+    if (!tokenError) {
+      const commRes = await fetchGraph(
+        graphVersion,
+        `${liveVideoId}/comments`,
+        { fields: 'id,from{name},message,created_time', limit: '50' },
+        accessToken,
+        'comments',
+        broken,
+      );
+      recordResult(commRes);
+      const list = Array.isArray(commRes.data?.data) ? commRes.data.data : [];
+      comments = list.map((item: Record<string, unknown>) => {
+        const from = (item.from as { name?: string } | undefined) || {};
+        return {
+          id: String(item.id || ''),
+          author: String(from.name || 'Alguém'),
+          message: String(item.message || '').trim(),
+        };
+      });
+    }
+
+    // 6. Stars
+    let stars: Array<{ id: string; author: string; value: number }> = [];
+    if (alerts.stars !== false && !tokenError) {
+      const starsRes = await fetchGraph(
+        graphVersion,
+        `${liveVideoId}/stars`,
+        { fields: 'id,from{name},value', limit: '25' },
+        accessToken,
+        'stars',
+        broken,
+      );
+      recordResult(starsRes);
+      const list = Array.isArray(starsRes.data?.data) ? starsRes.data.data : [];
+      stars = list.map((item: Record<string, unknown>) => {
+        const from = (item.from as { name?: string } | undefined) || {};
+        return {
+          id: String(item.id || ''),
+          author: String(from.name || 'Alguém'),
+          value: Number(item.value || 1),
+        };
+      });
+    }
+
+    // 7. Supporters
+    let supporters: Array<{ id: string; name: string }> = [];
+    if (alerts.supporters !== false && pageId && !tokenError) {
+      const supRes = await fetchGraph(
+        graphVersion,
+        `${pageId}/subscribers`,
+        { fields: 'id,name', limit: '25' },
+        accessToken,
+        'supporters',
+        broken,
+      );
+      recordResult(supRes);
+      const list = Array.isArray(supRes.data?.data) ? supRes.data.data : [];
+      supporters = list.map((item: Record<string, unknown>) => ({
+        id: String(item.id || ''),
+        name: String(item.name || 'Alguém'),
+      }));
+    }
+
+    res.json({
+      ok: anyOkRead,
+      tokenError,
+      lastError,
+      detectedPageId,
+      pageName,
+      brokenEndpoints: Array.from(broken),
+      logs,
+      followersCount,
+      sharesCount,
+      reactions,
+      comments,
+      stars,
+      supporters,
+    });
+  });
+
+  // Builds the equivalent masked FFmpeg CLI command for diagnostics/reference
+  app.post('/api/ffmpeg/command', (req: Request, res: Response) => {
+    const cfg = (req.body || {}) as Record<string, unknown>;
+    const resolutionKey = String(cfg.resolution || '720p 60fps (3500 kbps)');
+    const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
+    const encoderName = String(cfg.encoder || 'NVIDIA NVENC (h264_nvenc)');
+    const codec = ENCODER_CODECS[encoderName] || 'libx264';
+    const posKey = String(cfg.webcam_position || 'Canto Inferior Direito');
+    const [posX, posY] = WEBCAM_POSITIONS[posKey] || WEBCAM_POSITIONS['Canto Inferior Direito'];
+    const webcamEnabled = Boolean(cfg.webcam_enabled) && Boolean(cfg.webcam_device);
+    const mic = String(cfg.mic_device || '').trim();
+    const desktop = String(cfg.desktop_device || '').trim();
+    const outputMode = String(cfg.output_mode || 'live');
+    const outputFile = String(cfg.output_file || 'teste_stream.mkv');
+
+    const parts: string[] = [
+      'ffmpeg',
+      '-hide_banner',
+      '-loglevel',
+      'info',
+      '-y',
+      '-progress',
+      'pipe:1',
+    ];
+
+    const filters: string[] = [
+      `ddagrab=output_idx=0:framerate=${profile.fps}:draw_mouse=1,hwdownload,format=bgra,scale=${profile.width}:${profile.height}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=${profile.width}:${profile.height}:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p[vbase]`,
+    ];
+
+    let idx = 0;
+    if (mic) {
+      parts.push('-f', 'dshow', '-i', `"audio=${mic}"`);
+      idx++;
+    }
+    if (desktop && desktop !== mic) {
+      parts.push('-f', 'dshow', '-i', `"audio=${desktop}"`);
+      idx++;
+    }
+    if (webcamEnabled) {
+      parts.push('-f', 'dshow', '-i', `"video=${String(cfg.webcam_device)}"`);
+      filters.push(`[${idx}:v]fps=${profile.fps},scale=320:180:flags=fast_bilinear,setsar=1[webcam]`);
+      filters.push(`[vbase][webcam]overlay=x=${posX}:y=${posY}:shortest=1:eof_action=repeat[vover]`);
+    }
+
+    const vIn = webcamEnabled ? '[vover]' : '[vbase]';
+    filters.push(
+      `${vIn}drawtext=textfile='alerta_atual.txt':reload=1:fontsize=${profile.font}:fontcolor=white:box=1:boxcolor=0x111111@0.62:x=(w-text_w)/2:y=56-700*not(text_h)[vout]`,
+    );
+
+    parts.push('-filter_complex', `"${filters.join(';')}"`, '-map', '[vout]');
+    parts.push('-c:v', codec, '-b:v', `${profile.bitrate}k`, '-g', String(profile.gop), '-pix_fmt', 'yuv420p');
+    parts.push('-c:a', 'aac', '-b:a', '128k', '-ar', '44100');
+
+    if (outputMode === 'file') {
+      parts.push('-f', 'matroska', `"${outputFile}"`);
+    } else {
+      parts.push('-flvflags', 'no_duration_filesize', '-f', 'flv', 'rtmps://live-api-s.facebook.com:443/rtmp/***');
+    }
+
+    res.json({ command: parts.join(' ') });
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`FB Live Streamer server listening on http://${HOST}:${PORT}`);
+  });
+}
+
+createAppServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

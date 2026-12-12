@@ -1,0 +1,221 @@
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_ENCODER,
+  DEFAULT_POSITION,
+  DEFAULT_RESOLUTION,
+  ENCODERS,
+  LEVEL_DB_FLOOR,
+  LEVEL_SILENCE_PEAK,
+  LEVEL_SOUND_PEAK,
+  MAX_GAIN,
+  MIN_UPLOAD_2500,
+  MIN_UPLOAD_3500,
+  RESOLUTIONS,
+  UPLOAD_LOW_RES,
+  UPLOAD_TEST_BYTES,
+  UPLOAD_TEST_TIMEOUT_MS,
+  WEBCAM_POSITIONS,
+  type StreamStats,
+  type StreamerConfig,
+  type WebcamPosition,
+} from '../types/streamer';
+
+const STORAGE_KEY = 'fblive_streamer_config_v1';
+
+export function clampGain(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 1.0;
+  return Math.max(0.0, Math.min(MAX_GAIN, Math.round(num * 100) / 100));
+}
+
+export function loadConfig(): StreamerConfig {
+  const base: StreamerConfig = { ...DEFAULT_CONFIG };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<StreamerConfig>;
+    if (!parsed || typeof parsed !== 'object') return base;
+
+    for (const key of Object.keys(DEFAULT_CONFIG) as Array<keyof StreamerConfig>) {
+      if (key in parsed && parsed[key] !== undefined) {
+        (base as unknown as Record<string, unknown>)[key] = parsed[key];
+      }
+    }
+    if (!(base.resolution in RESOLUTIONS)) {
+      base.resolution = DEFAULT_RESOLUTION;
+    }
+    if (!(base.encoder in ENCODERS)) {
+      base.encoder = DEFAULT_ENCODER;
+    }
+    if (!WEBCAM_POSITIONS.includes(base.webcam_position as WebcamPosition)) {
+      base.webcam_position = DEFAULT_POSITION;
+    }
+    base.mic_volume = clampGain(base.mic_volume);
+    base.game_volume = clampGain(base.game_volume);
+  } catch {
+    return base;
+  }
+  return base;
+}
+
+export function saveConfig(cfg: StreamerConfig): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatAge(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return `${total} s`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  if (mins < 60) return `${mins} min ${String(secs).padStart(2, '0')} s`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hrs} h ${String(remMins).padStart(2, '0')} min`;
+}
+
+export function audioLevelDb(peak: number | null): number | null {
+  if (peak === null) return null;
+  if (peak <= 0) return LEVEL_DB_FLOOR;
+  return Math.max(LEVEL_DB_FLOOR, 20 * Math.log10(peak));
+}
+
+export function audioLevelPercent(peak: number | null): number {
+  const db = audioLevelDb(peak);
+  if (db === null) return 0;
+  return Math.max(0, Math.min(1, (db - LEVEL_DB_FLOOR) / -LEVEL_DB_FLOOR));
+}
+
+export function formatLevelText(peak: number | null): string {
+  const db = audioLevelDb(peak);
+  return db === null ? 'sem leitura' : `${db.toFixed(0)} dB`;
+}
+
+export function describeUpload(mbps: number | null, expired: boolean): { ok: boolean; text: string } {
+  const mb = Math.floor(UPLOAD_TEST_BYTES / 1_000_000);
+  const timeoutSec = Math.floor(UPLOAD_TEST_TIMEOUT_MS / 1000);
+  if (expired) {
+    return {
+      ok: false,
+      text: `Ligação muito lenta: ${mb} MB não saíram em ${timeoutSec} s. Não aguenta os 3500 kbps. Use '${UPLOAD_LOW_RES}'.`,
+    };
+  }
+  if (mbps === null) {
+    return {
+      ok: false,
+      text: 'Não foi possível medir o upload. Verifique a internet e tente outra vez.',
+    };
+  }
+  if (mbps >= MIN_UPLOAD_3500) {
+    return {
+      ok: true,
+      text: `Upload: ${mbps.toFixed(1)} Mbps. A ligação aguenta os 3500 kbps.`,
+    };
+  }
+  if (mbps >= MIN_UPLOAD_2500) {
+    return {
+      ok: false,
+      text: `Upload: ${mbps.toFixed(1)} Mbps. Não aguenta os 3500 kbps. Use '${UPLOAD_LOW_RES}'.`,
+    };
+  }
+  return {
+    ok: false,
+    text: `Upload: ${mbps.toFixed(1)} Mbps. Ligação fraca: use '${UPLOAD_LOW_RES}' e aproxime-se do router.`,
+  };
+}
+
+export function extractStars(message: string): number {
+  const lowered = message.toLowerCase();
+  const match = lowered.match(/(\d+)\s*(estrela|estrelas|star|stars)/);
+  if (match) {
+    return parseInt(match[1], 10);
+  }
+  let emojiCount = 0;
+  for (const ch of message) {
+    if (ch === '⭐' || ch === '🌟') {
+      emojiCount += 1;
+    }
+  }
+  return emojiCount;
+}
+
+export function formatStreamStats(stats: StreamStats | null): { text: string; overloaded: boolean } {
+  if (!stats) return { text: '', overloaded: false };
+  const parts: string[] = [];
+  if (stats.fps > 0) parts.push(`${Math.round(stats.fps)} fps`);
+  if (stats.bitrateKbps > 0) parts.push(`${Math.round(stats.bitrateKbps)} kbps`);
+  if (stats.speed > 0) parts.push(`${stats.speed.toFixed(2)}x`);
+  if (stats.droppedFrames > 0) parts.push(`${stats.droppedFrames} frames descartados`);
+  const overloaded = (stats.speed > 0 && stats.speed < 0.95) || stats.droppedFrames > 0;
+  return { text: parts.join('  ·  '), overloaded };
+}
+
+export class SilenceWatcher {
+  private readonly thresholdSeconds: number;
+  private startedSilenceAt: number | null = null;
+  private heardSound = false;
+  private warned = false;
+  public isSilent = false;
+
+  constructor(thresholdSeconds: number) {
+    this.thresholdSeconds = thresholdSeconds;
+  }
+
+  public reset(): void {
+    this.startedSilenceAt = null;
+    this.heardSound = false;
+    this.warned = false;
+    this.isSilent = false;
+  }
+
+  public update(value: number | null, nowSec: number): boolean {
+    if (value === null) {
+      this.startedSilenceAt = null;
+      this.isSilent = false;
+      return false;
+    }
+    if (value >= LEVEL_SOUND_PEAK) {
+      this.startedSilenceAt = null;
+      this.heardSound = true;
+      this.warned = false;
+      this.isSilent = false;
+      return false;
+    }
+    if (value > LEVEL_SILENCE_PEAK) {
+      return false;
+    }
+    if (!this.heardSound) {
+      return false;
+    }
+    if (this.startedSilenceAt === null) {
+      this.startedSilenceAt = nowSec;
+      this.isSilent = false;
+      return false;
+    }
+    if (nowSec - this.startedSilenceAt >= this.thresholdSeconds) {
+      this.isSilent = true;
+      if (!this.warned) {
+        this.warned = true;
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+export function nowTimeLabel(): string {
+  const d = new Date();
+  return d.toTimeString().slice(0, 8);
+}
