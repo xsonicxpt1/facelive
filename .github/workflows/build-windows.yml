@@ -1,9 +1,10 @@
 name: Build Windows desktop
 
+# Compila a app Electron quando a main muda. Tambem corre a pedido no separador Actions.
 on:
   push:
     branches:
-      - windows-desktop-v1.1.0
+      - main
     paths:
       - ".github/workflows/build-windows.yml"
       - "package.json"
@@ -12,6 +13,7 @@ on:
       - "main.cjs"
       - "src/**"
       - "public/**"
+      - "index.html"
       - "vite.config.ts"
       - "fblive.ico"
   workflow_dispatch:
@@ -22,21 +24,51 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js 22
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run bundle:desktop
-      - run: npx electron-builder --dir --win --config.directories.output=release-portable
-      - name: Zip portable app
+
+      - name: Dependencias
+        run: npm ci
+
+      - name: Compilar a interface
+        run: npm run build
+
+      - name: Empacotar o servidor e o Electron
+        run: npm run bundle:desktop
+
+      - name: Confirmar o servidor empacotado
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "build\server.cjs")) { throw "build\server.cjs em falta." }
+
+      - name: Criar a pasta portatil
+        run: npx electron-builder --dir --win --config.directories.output=release-portable
+
+      - name: Confirmar a pasta portatil
+        shell: pwsh
+        run: |
+          $root = "release-portable\win-unpacked"
+          if (-not (Test-Path "$root\FB Live Streamer.exe")) { throw "O executavel portatil esta em falta." }
+          if (-not (Test-Path "$root\resources\server.cjs")) { throw "server.cjs nao foi copiado para resources." }
+          if (-not (Test-Path "$root\resources\dist\index.html")) { throw "A interface nao foi copiada para resources\dist." }
+
+      - name: Comprimir a pasta portatil
         shell: pwsh
         run: Compress-Archive -Path release-portable\win-unpacked -DestinationPath FB-Live-Streamer-Windows.zip -CompressionLevel Optimal
-      - uses: actions/upload-artifact@v4
+
+      - name: Guardar o zip portatil
+        uses: actions/upload-artifact@v4
         with:
           name: FB-Live-Streamer-Windows-x64
           path: FB-Live-Streamer-Windows.zip
+          if-no-files-found: error
           retention-days: 30
