@@ -84,7 +84,7 @@ jobs:
           Write-Host ("FFmpeg pronto: {0:N1} MB" -f ((Get-Item ffmpeg.exe).Length / 1MB))
 
       - name: Criar a pasta portatil
-        run: npx electron-builder --dir --win --config.directories.output=release-portable
+        run: npx electron-builder --dir --win --publish never --config.directories.output=release-portable
 
       - name: Incluir o FFmpeg no portatil
         shell: pwsh
@@ -109,7 +109,7 @@ jobs:
       - name: Criar o instalador NSIS
         shell: pwsh
         run: |
-          npx electron-builder --win nsis --prepackaged release-portable\win-unpacked --config.directories.output=release-installer
+          npx electron-builder --win nsis --publish never --prepackaged release-portable\win-unpacked --config.directories.output=release-installer
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o instalador NSIS." }
           if (-not (Test-Path "release-installer\FB-Live-Streamer-Setup.exe")) { throw "O instalador NSIS esta em falta." }
           Get-Item "release-installer\FB-Live-Streamer-Setup.exe" | Select-Object Name, Length
