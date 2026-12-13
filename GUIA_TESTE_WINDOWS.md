@@ -8,7 +8,7 @@ O programa abre num painel local. Não precisa de Python nem de instalar bibliot
 
 - Windows 10 ou 11, x64.
 - O zip portátil. O instalador NSIS é opcional e só existe se o criar localmente.
-- Opcional: FFmpeg no `PATH`. Só é usado para mostrar o comando equivalente de transmissão.
+- O FFmpeg vai dentro do zip portátil. Numa compilação local, instale o FFmpeg e deixe-o no `PATH`.
 - Uma webcam e um microfone, se quiser testar a cena completa.
 - Para os alertas: um Access Token e um Live Video ID do Facebook.
 
@@ -85,7 +85,7 @@ A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona s
 - **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
 
-A gravação no painel usa o codificador do navegador (WebM). A escolha acima aparece no comando equivalente.
+Na live, o servidor usa o codificador escolhido. Se o hardware não o suportar, usa o CPU (libx264) e avisa na consola.
 
 ### Níveis e volumes
 
@@ -159,23 +159,43 @@ A monitorização começa com **Iniciar Live** e para com **Parar Live**. Com o 
 
 Permissões do token: `pages_read_engagement`, `pages_read_user_content`, `read_insights`, `publish_video`.
 
-## 8. Iniciar Live
+## 8. Iniciar Live no Facebook
 
-1. Preencha a **Stream Key do Facebook**.
-2. Confirme o ecrã, o microfone e a qualidade.
+O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg converte para H.264/AAC e publica no Facebook por RTMPS.
+
+### Antes do teste
+
+1. Abra o Facebook Live Producer e crie uma live.
+2. Use a privacidade **Apenas eu** no primeiro teste.
+3. Copie a **Stream Key**.
+
+### Iniciar
+
+1. No separador **Transmissão**, cole a **Stream Key do Facebook**.
+2. Confirme o ecrã, o microfone e a qualidade. Para o primeiro teste, use `720p 30fps (2500 kbps)`.
 3. Clique em **Iniciar Live**.
 
-**Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta, as estatísticas aparecem e a consola mostra o comando equivalente:
+**Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta e a consola mostra:
 
-`[FFMPEG] Pipeline equivalente: ...`
+- `[LIVE] Servidor pronto. A enviar para o Facebook com libx264.`
+- `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
 
-A chave aparece como `***` na consola. A monitorização dos alertas começa.
+O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave aparece como `***` na consola.
 
-**Limitação desta versão:** o vídeo é composto e gravado em memória no painel, mas ainda não é enviado para o Facebook. Não há envio RTMPS no código. Confirme apenas o estado, as estatísticas e o comando equivalente.
-
-4. Clique em **Parar Live** para terminar.
+4. Fale para o microfone e confirme o som no preview do Facebook.
+5. Clique em **Parar Live**.
+6. Termine a live no Live Producer.
 
 O atalho **F9** inicia ou para a live quando a janela está focada.
+
+### Se a live não aparecer
+
+- Veja a consola. As linhas `[FFMPEG]` mostram o erro real.
+- **Stream Key inválida:** copie a chave outra vez. Não use a URL completa.
+- **FFmpeg nao encontrado:** use o zip portátil mais recente. O FFmpeg vai em `resources\ffmpeg.exe`.
+- **Connection refused / timeout:** confirme a internet. O Facebook usa a porta 443.
+- **Codificador falhou:** escolha **CPU (libx264)** e tente outra vez.
+- A latência normal é de 3 a 10 segundos.
 
 ## 9. Separador Consola/Logs
 
@@ -203,6 +223,8 @@ Os atalhos só funcionam com a janela focada.
 - **Microfone sem som:** confirme o dispositivo, o volume e se o botão mostra **Mutar Microfone**.
 - **API com token inválido:** gere um token novo no Graph API Explorer.
 - **Aviso do SmartScreen:** use **Mais informações > Executar mesmo assim**.
+- **A live não aparece no Facebook:** confirme a Stream Key e veja as linhas `[FFMPEG]` na consola.
+- **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
 
 ## 12. Lista final
 
@@ -214,5 +236,5 @@ Os atalhos só funcionam com a janela focada.
 6. **F10** muda o rodapé entre **MIC: ATIVO** e **MIC: MUTADO**.
 7. **F11** mostra o banner e toca o som, se estiver ligado.
 8. **Guardar config** e **Recarregar** mantêm os valores.
-9. **Iniciar Live** mostra **● EM DIRETO** e o comando equivalente na consola.
+9. **Iniciar Live** mostra **● EM DIRETO** e o preview do Facebook recebe a cena.
 10. **Parar Live** volta a **● PARADO**.

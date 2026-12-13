@@ -45,6 +45,209 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+interface LiveSenderCallbacks {
+  onLog: (message: string, level?: LogLevel) => void;
+  onStarted: (encoder: string) => void;
+  onEnded: (error: string | null) => void;
+}
+
+interface LiveSender {
+  push: (blob: Blob) => void;
+  stop: () => Promise<void>;
+}
+
+// Envia o WebM do MediaRecorder para o servidor local, que o publica em RTMPS
+// com o FFmpeg. A resposta do servidor e NDJSON: starting, log e end.
+async function openLiveSender(
+  cfg: StreamerConfig,
+  callbacks: LiveSenderCallbacks,
+): Promise<LiveSender> {
+  const sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
+    controller: null,
+  };
+  let closed = false;
+  let stopping = false;
+  let started = false;
+
+  let resolveStarted: () => void = () => {};
+  let rejectStarted: (err: Error) => void = () => {};
+  const startedPromise = new Promise<void>((resolve, reject) => {
+    resolveStarted = resolve;
+    rejectStarted = reject;
+  });
+
+  let resolveEnded: () => void = () => {};
+  const endedPromise = new Promise<void>((resolve) => {
+    resolveEnded = resolve;
+  });
+
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      sink.controller = c;
+    },
+    cancel() {
+      closed = true;
+    },
+  });
+
+  const abort = new AbortController();
+  const query = new URLSearchParams({
+    key: cfg.stream_key.trim(),
+    resolution: cfg.resolution,
+    encoder: cfg.encoder,
+  });
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/live/stream?${query.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body,
+      duplex: 'half',
+      signal: abort.signal,
+    } as RequestInit);
+  } catch {
+    throw new Error('Nao foi possivel ligar ao servidor local para o envio RTMPS.');
+  }
+
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(detail?.error || `O servidor recusou o envio (HTTP ${response.status}).`);
+  }
+  if (!response.body) {
+    throw new Error('O servidor nao devolveu resposta para o envio.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let endError: string | null = null;
+
+  const loop = (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut = buffer.indexOf('\n');
+        while (cut >= 0) {
+          const line = buffer.slice(0, cut).trim();
+          buffer = buffer.slice(cut + 1);
+          cut = buffer.indexOf('\n');
+          if (!line) continue;
+          let event: {
+            type?: string;
+            ok?: boolean;
+            encoder?: string;
+            fallback?: boolean;
+            level?: string;
+            message?: string;
+            error?: string;
+          };
+          try {
+            event = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (event.type === 'starting') {
+            const encoder = event.encoder || cfg.encoder;
+            callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
+            if (event.fallback) {
+              callbacks.onLog(
+                '[LIVE] O codificador escolhido falhou. Usei CPU (libx264).',
+                'warning',
+              );
+            }
+            callbacks.onStarted(encoder);
+            started = true;
+            resolveStarted();
+          } else if (event.type === 'log' && event.message) {
+            callbacks.onLog(
+              `[FFMPEG] ${event.message}`,
+              event.level === 'error' ? 'error' : 'warning',
+            );
+          } else if (event.type === 'end') {
+            if (!event.ok) {
+              endError = event.error || 'O FFmpeg terminou a transmissao.';
+            }
+            if (!started) {
+              rejectStarted(new Error(endError || 'O FFmpeg nao arrancou.'));
+            }
+            resolveEnded();
+          }
+        }
+      }
+    } catch (err) {
+      endError = err instanceof Error ? err.message : String(err);
+      if (!started) {
+        rejectStarted(new Error(endError));
+      }
+    } finally {
+      resolveEnded();
+      if (started && !stopping) {
+        callbacks.onEnded(endError);
+      }
+    }
+  })();
+
+  const startTimer = window.setTimeout(() => {
+    if (!started) {
+      rejectStarted(new Error('O FFmpeg demorou demasiado a arrancar. Veja a consola.'));
+    }
+  }, 20000);
+
+  try {
+    await startedPromise;
+  } catch (err) {
+    window.clearTimeout(startTimer);
+    closed = true;
+    try {
+      sink.controller?.close();
+    } catch {
+      // ignore
+    }
+    abort.abort();
+    throw err;
+  }
+  window.clearTimeout(startTimer);
+
+  const push = (blob: Blob) => {
+    if (closed || blob.size === 0) return;
+    void blob
+      .arrayBuffer()
+      .then((data) => {
+        if (closed || !sink.controller) return;
+        try {
+          sink.controller.enqueue(new Uint8Array(data));
+        } catch {
+          // O pedido ja fechou.
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+  };
+
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    closed = true;
+    try {
+      sink.controller?.close();
+    } catch {
+      // ignore
+    }
+    await Promise.race([
+      endedPromise,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
+    ]);
+    abort.abort();
+    await loop.catch(() => {});
+  };
+
+  return { push, stop };
+}
+
 export function useStreamEngine({
   getConfig,
   getAlertText,
@@ -96,6 +299,9 @@ export function useStreamEngine({
   const gameSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const liveSenderRef = useRef<LiveSender | null>(null);
+  const stopSessionRef = useRef<(() => Promise<void>) | null>(null);
+  const stoppingRef = useRef(false);
   const recordedChunksRef = useRef<Blob[]>([]);
   const compositorTimerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -337,8 +543,8 @@ export function useStreamEngine({
         onLog(`[AMBIENTE] Servidor Node.js pronto. FFmpeg detetado: ${health.ffmpegVersion || 'ffmpeg'}`, 'info');
       } else {
         onLog(
-          '[AMBIENTE] Modo Web ativo (WebRTC + Canvas + MediaRecorder). Gravação local e alertas Graph API funcionam diretamente no navegador.',
-          'info',
+          '[AMBIENTE] FFmpeg nao encontrado. Gravar e alertas funcionam; o envio RTMPS nao.',
+          'warning',
         );
       }
     } catch {
@@ -827,21 +1033,57 @@ export function useStreamEngine({
           ...(mimeType ? { mimeType } : {}),
           videoBitsPerSecond: profile.bitrate * 1000,
         });
+        mediaRecorderRef.current = recorder;
+
+        let liveSender: LiveSender | null = null;
+        if (!fileMode) {
+          try {
+            liveSender = await openLiveSender(cfg, {
+              onLog,
+              onStarted: (encoder) => setEncoderInUse(encoder),
+              onEnded: (error) => {
+                if (error) {
+                  onLog(`[LIVE] ${error}`, 'error');
+                  onFooter('⚠ A transmissao caiu. Veja a consola.');
+                } else {
+                  onLog('[LIVE] O envio para o Facebook terminou.', 'info');
+                }
+                if (!stoppingRef.current) {
+                  void stopSessionRef.current?.();
+                }
+              },
+            });
+            liveSenderRef.current = liveSender;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            mediaRecorderRef.current = null;
+            onLog(`[LIVE] ${msg}`, 'error');
+            onFooter(`⚠ ${msg}`);
+            stopCompositorLoop();
+            releaseCaptureStreams();
+            setBusy(false);
+            return false;
+          }
+        }
 
         recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
+          if (!ev.data || ev.data.size === 0) return;
+          recordedBytesWindowRef.current += ev.data.size;
+          if (liveSender) {
+            liveSender.push(ev.data);
+          } else {
             recordedChunksRef.current.push(ev.data);
-            recordedBytesWindowRef.current += ev.data.size;
           }
         };
-        recorder.start(1000);
-        mediaRecorderRef.current = recorder;
+        recorder.start(500);
 
         startedAtRef.current = Date.now();
         framesDrawnRef.current = 0;
         statsWindowStartRef.current = Date.now();
         setElapsedSeconds(0);
-        setEncoderInUse(fileMode ? 'WebM/VP9 (Navegador)' : `${cfg.encoder} / WebRTC`);
+        if (fileMode) {
+          setEncoderInUse('WebM/VP9 (Navegador)');
+        }
         watchMicRef.current.reset();
         watchGameRef.current.reset();
         setMicSilentWarn(false);
@@ -854,30 +1096,23 @@ export function useStreamEngine({
           onFooter('A gravar para ficheiro.');
         } else {
           setRunState('live');
-          try {
-            const cmdRes = await fetch('/api/ffmpeg/command', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ...cfg, output_mode: 'live' }),
-            });
-            if (cmdRes.ok) {
-              const { command } = (await cmdRes.json()) as { command: string };
-              onLog(`[FFMPEG] Pipeline equivalente: ${command}`, 'info');
-            }
-          } catch {
-            // ignore
-          }
           onLog(
-            '[LIVE] Sessão em direto ativa no painel web (compositor, áudio, overlay e alertas Graph API).',
-            ffmpegServerOk ? 'info' : 'warning',
+            '[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.',
+            'info',
           );
-          onFooter('Em direto.');
+          onFooter('Em direto no Facebook.');
         }
 
         setBusy(false);
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const failedSender = liveSenderRef.current;
+        liveSenderRef.current = null;
+        mediaRecorderRef.current = null;
+        if (failedSender) {
+          void failedSender.stop();
+        }
         onLog(`[LIVE] Erro ao iniciar: ${msg}`, 'error');
         onFooter('Falha ao iniciar. Veja a consola.');
         stopCompositorLoop();
@@ -891,7 +1126,6 @@ export function useStreamEngine({
       captureWebcamSnapshot,
       connectGameAudioFromStream,
       connectMicStream,
-      ffmpegServerOk,
       getConfig,
       onFooter,
       onLog,
@@ -904,7 +1138,8 @@ export function useStreamEngine({
   );
 
   const stopRecordingOrLive = useCallback(async () => {
-    if (runStateRef.current === 'stopped') return;
+    if (stoppingRef.current || runStateRef.current === 'stopped') return;
+    stoppingRef.current = true;
     const wasRecording = runStateRef.current === 'recording';
     const cfg = getConfig();
     setBusy(true);
@@ -923,6 +1158,14 @@ export function useStreamEngine({
           resolve();
         }
       });
+    }
+
+    const sender = liveSenderRef.current;
+    liveSenderRef.current = null;
+    if (sender) {
+      // Deixa o ultimo bloco do MediaRecorder chegar ao pedido.
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      await sender.stop();
     }
 
     stopCompositorLoop();
@@ -961,7 +1204,12 @@ export function useStreamEngine({
     watchMicRef.current.reset();
     watchGameRef.current.reset();
     setBusy(false);
+    stoppingRef.current = false;
   }, [getConfig, onFooter, onLog, releaseCaptureStreams, stopCompositorLoop]);
+
+  useEffect(() => {
+    stopSessionRef.current = stopRecordingOrLive;
+  }, [stopRecordingOrLive]);
 
   const toggleMicMute = useCallback(() => {
     const next = !micMutedRef.current;
@@ -1216,6 +1464,11 @@ export function useStreamEngine({
 
   useEffect(() => {
     return () => {
+      const sender = liveSenderRef.current;
+      liveSenderRef.current = null;
+      if (sender) {
+        void sender.stop();
+      }
       stopCompositorLoop();
       releaseCaptureStreams();
       if (micStreamRef.current) {

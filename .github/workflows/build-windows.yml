@@ -50,8 +50,48 @@ jobs:
         run: |
           if (-not (Test-Path "build\server.cjs")) { throw "build\server.cjs em falta." }
 
+      - name: FFmpeg para o portatil
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-full.7z"
+          $ok = $false
+          for ($i = 1; $i -le 4; $i++) {
+            Write-Host "Download do FFmpeg, tentativa $i de 4..."
+            curl.exe -L --fail --retry 2 --retry-delay 5 --connect-timeout 30 --max-time 600 -o ffmpeg.7z $url
+            if ($LASTEXITCODE -eq 0 -and (Test-Path ffmpeg.7z) -and ((Get-Item ffmpeg.7z).Length -gt 50MB)) {
+              $ok = $true
+              break
+            }
+            Start-Sleep -Seconds (5 * $i)
+          }
+          if (-not $ok) { throw "Nao foi possivel descarregar o FFmpeg." }
+
+          $sete = "C:\Program Files\7-Zip\7z.exe"
+          if (-not (Test-Path $sete)) { $sete = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source }
+          if (-not $sete) { throw "7-Zip nao encontrado no runner." }
+          if ($sete -is [array]) { $sete = $sete[0] }
+          & $sete x ffmpeg.7z -o"ffmpeg_tmp" -y
+          if ($LASTEXITCODE -ne 0) { throw "Falha a extrair o FFmpeg." }
+
+          $ff = Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { throw "ffmpeg.exe nao encontrado no arquivo." }
+          Copy-Item $ff.FullName -Destination ffmpeg.exe -Force
+          & .\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "O ffmpeg.exe nao arranca." }
+          $x264 = & .\ffmpeg.exe -hide_banner -encoders 2>&1 | Select-String "libx264"
+          if (-not $x264) { throw "O ffmpeg.exe nao tem libx264." }
+          Write-Host ("FFmpeg pronto: {0:N1} MB" -f ((Get-Item ffmpeg.exe).Length / 1MB))
+
       - name: Criar a pasta portatil
         run: npx electron-builder --dir --win --config.directories.output=release-portable
+
+      - name: Incluir o FFmpeg no portatil
+        shell: pwsh
+        run: |
+          $root = "release-portable\win-unpacked"
+          Copy-Item ffmpeg.exe -Destination "$root\resources\ffmpeg.exe" -Force
+          if (-not (Test-Path "$root\resources\ffmpeg.exe")) { throw "ffmpeg.exe nao foi incluido no portatil." }
 
       - name: Confirmar a pasta portatil
         shell: pwsh
@@ -60,6 +100,7 @@ jobs:
           if (-not (Test-Path "$root\FB Live Streamer.exe")) { throw "O executavel portatil esta em falta." }
           if (-not (Test-Path "$root\resources\server.cjs")) { throw "server.cjs nao foi copiado para resources." }
           if (-not (Test-Path "$root\resources\dist\index.html")) { throw "A interface nao foi copiada para resources\dist." }
+          if (-not (Test-Path "$root\resources\ffmpeg.exe")) { throw "ffmpeg.exe nao foi copiado para resources." }
 
       - name: Comprimir a pasta portatil
         shell: pwsh

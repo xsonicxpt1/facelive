@@ -600,6 +600,9 @@ export function TabStream({
                     : 'Parar'}
               </span>
             </button>
+            <p className="text-[11px] text-[#9a9aa5]">
+              Iniciar Live envia o vídeo para o Facebook por RTMPS.
+            </p>
           </div>
 
           {/* Caixa do Microfone */}

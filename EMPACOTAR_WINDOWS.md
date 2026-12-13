@@ -22,8 +22,8 @@ pedido em **Actions > Build Windows desktop > Run workflow**.
 3. Descarregue o artefacto **FB-Live-Streamer-Windows-x64**.
 4. Extraia o zip e execute `FB Live Streamer.exe`.
 
-O zip contém a aplicação e o runtime Electron. Não precisa de instalação.
+O zip contém a aplicação, o runtime Electron e o FFmpeg. Não precisa de instalação.
 
-O FFmpeg é opcional. A composição, a gravação e os alertas funcionam no
-navegador; o FFmpeg só é usado para mostrar o comando equivalente de
-transmissão. Para o usar, instale o FFmpeg e deixe `ffmpeg.exe` no `PATH`.
+O workflow copia `ffmpeg.exe` para `resources\ffmpeg.exe` antes de comprimir.
+O servidor usa esse ficheiro para publicar a live em RTMPS no Facebook.
+Numa compilação local sem esse ficheiro, o servidor usa o FFmpeg do `PATH`.

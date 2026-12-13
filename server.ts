@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,107 @@ const ENCODER_CODECS: Record<string, string> = {
   'CPU (libx264)': 'libx264',
 };
 
+const RTMPS_BASE = (
+  process.env.FBLIVE_RTMPS_BASE || 'rtmps://live-api-s.facebook.com:443/rtmp'
+).replace(/\/+$/, '');
+const LIVE_KEY_RE = /^[A-Za-z0-9._~-]{8,300}$/;
+const encoderProbeCache = new Map<string, boolean>();
+let activeLive: ChildProcessWithoutNullStreams | null = null;
+
+function ffmpegBinary(): string {
+  if (process.env.FFMPEG) {
+    return process.env.FFMPEG;
+  }
+  if (process.env.ELECTRON === '1') {
+    const bundled = path.join(MODULE_DIR, 'ffmpeg.exe');
+    if (fs.existsSync(bundled)) {
+      return bundled;
+    }
+  }
+  return 'ffmpeg';
+}
+
+async function encoderAvailable(codec: string): Promise<boolean> {
+  if (codec === 'libx264') {
+    return true;
+  }
+  const cached = encoderProbeCache.get(codec);
+  if (cached !== undefined) {
+    return cached;
+  }
+  try {
+    await execFileAsync(
+      ffmpegBinary(),
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=black:s=640x360:r=30',
+        '-frames:v',
+        '1',
+        '-c:v',
+        codec,
+        '-f',
+        'null',
+        '-',
+      ],
+      { timeout: 12000 },
+    );
+    encoderProbeCache.set(codec, true);
+    return true;
+  } catch {
+    encoderProbeCache.set(codec, false);
+    return false;
+  }
+}
+
+function buildLiveArgs(
+  key: string,
+  profile: { fps: number; bitrate: number; gop: number },
+  codec: string,
+): string[] {
+  const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts', '-i', 'pipe:0'];
+
+  if (codec === 'h264_nvenc') {
+    args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq');
+  } else if (codec === 'h264_amf') {
+    args.push('-c:v', 'h264_amf', '-quality', 'speed');
+  } else {
+    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency');
+  }
+
+  args.push(
+    '-b:v',
+    `${profile.bitrate}k`,
+    '-maxrate',
+    `${profile.bitrate}k`,
+    '-bufsize',
+    `${profile.bitrate * 2}k`,
+    '-pix_fmt',
+    'yuv420p',
+    '-g',
+    String(profile.gop),
+    '-c:a',
+    'aac',
+    '-b:a',
+    '128k',
+    '-ar',
+    '44100',
+    '-ac',
+    '2',
+    '-f',
+    'flv',
+    '-flvflags',
+    'no_duration_filesize',
+    `${RTMPS_BASE}/${key}`,
+  );
+
+  return args;
+}
+
 const WEBCAM_POSITIONS: Record<string, [string, string]> = {
   'Canto Inferior Direito': ['W-w-40', 'H-h-40'],
   'Canto Inferior Esquerdo': ['40', 'H-h-40'],
@@ -58,7 +159,9 @@ async function checkServerFfmpeg(): Promise<HealthInfo> {
   let azmqSupported = false;
 
   try {
-    const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-version'], { timeout: 5000 });
+    const { stdout } = await execFileAsync(ffmpegBinary(), ['-hide_banner', '-version'], {
+      timeout: 5000,
+    });
     const firstLine = stdout.split(/\r?\n/)[0]?.trim() || '';
     if (firstLine.toLowerCase().includes('ffmpeg version')) {
       ffmpegAvailable = true;
@@ -70,9 +173,11 @@ async function checkServerFfmpeg(): Promise<HealthInfo> {
 
   if (ffmpegAvailable) {
     try {
-      const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-h', 'filter=azmq'], {
-        timeout: 5000,
-      });
+      const { stdout } = await execFileAsync(
+        ffmpegBinary(),
+        ['-hide_banner', '-h', 'filter=azmq'],
+        { timeout: 5000 },
+      );
       azmqSupported = stdout.includes('azmq') && stdout.includes('bind_address');
     } catch {
       azmqSupported = false;
@@ -200,6 +305,132 @@ async function createAppServer(): Promise<void> {
     });
     req.on('error', () => {
       res.status(400).json({ ok: false, error: 'Erro ao ler upload de teste.' });
+    });
+  });
+
+  // Envio real para o Facebook: o painel envia WebM por este pedido e o FFmpeg
+  // publica em RTMPS. A resposta e NDJSON (starting, log, end) para o painel
+  // mostrar o estado e os erros sem esperar pelo fim da live.
+  app.post('/api/live/stream', async (req: Request, res: Response) => {
+    const key = String(req.query.key || '').trim();
+    if (!LIVE_KEY_RE.test(key)) {
+      res.status(400).json({ ok: false, error: 'Stream Key invalida.' });
+      return;
+    }
+    if (activeLive) {
+      res.status(409).json({ ok: false, error: 'Ja existe uma transmissao ativa.' });
+      return;
+    }
+
+    const health = await checkServerFfmpeg();
+    if (!health.ffmpegAvailable) {
+      res.status(503).json({
+        ok: false,
+        error: 'FFmpeg nao encontrado. O envio RTMPS precisa do FFmpeg.',
+      });
+      return;
+    }
+
+    const resolutionKey = String(req.query.resolution || '');
+    const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
+    const requested = ENCODER_CODECS[String(req.query.encoder || '')] || 'libx264';
+    const codec = (await encoderAvailable(requested)) ? requested : 'libx264';
+
+    res.status(200);
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.flushHeaders();
+
+    const send = (payload: Record<string, unknown>) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`${JSON.stringify(payload)}\n`);
+    };
+
+    send({
+      type: 'starting',
+      encoder: codec,
+      fallback: codec !== requested,
+      resolution: resolutionKey || '720p 60fps (3500 kbps)',
+    });
+
+    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec), { windowsHide: true });
+    activeLive = ff;
+    ff.stdout.resume();
+    ff.stdin.on('error', () => {
+      // O FFmpeg pode fechar o stdin antes do pedido terminar.
+    });
+
+    let stderrBuf = '';
+    let finished = false;
+
+    const cleanLine = (line: string) => line.split(key).join('***').trim();
+    const emitLine = (line: string) => {
+      const text = cleanLine(line);
+      if (!text) return;
+      send({
+        type: 'log',
+        level: /error|failed|invalid|unable/i.test(text) ? 'error' : 'warning',
+        message: text.slice(0, 300),
+      });
+    };
+
+    const finish = (ok: boolean, detail?: string) => {
+      if (finished) return;
+      finished = true;
+      if (activeLive === ff) {
+        activeLive = null;
+      }
+      if (stderrBuf) {
+        emitLine(stderrBuf);
+        stderrBuf = '';
+      }
+      send(
+        ok
+          ? { type: 'end', ok: true }
+          : { type: 'end', ok: false, error: detail || 'O FFmpeg terminou.' },
+      );
+      res.end();
+    };
+
+    ff.stderr.on('data', (chunk: Buffer) => {
+      stderrBuf += chunk.toString();
+      const lines = stderrBuf.split(/\r?\n/);
+      stderrBuf = lines.pop() || '';
+      lines.forEach(emitLine);
+    });
+
+    ff.on('error', (err) => {
+      finish(false, `Nao foi possivel iniciar o FFmpeg: ${err.message}`);
+    });
+
+    ff.on('close', (code) => {
+      if (code === 0) {
+        finish(true);
+      } else {
+        finish(false, `O FFmpeg terminou com codigo ${code}.`);
+      }
+    });
+
+    req.pipe(ff.stdin);
+
+    req.on('aborted', () => {
+      ff.stdin.end();
+      setTimeout(() => {
+        if (activeLive === ff) {
+          ff.kill('SIGKILL');
+        }
+      }, 8000);
+    });
+
+    res.on('close', () => {
+      if (!finished) {
+        ff.stdin.end();
+        setTimeout(() => {
+          if (activeLive === ff) {
+            ff.kill('SIGKILL');
+          }
+        }, 5000);
+      }
     });
   });
 
@@ -502,9 +733,12 @@ async function createAppServer(): Promise<void> {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`FB Live Streamer server listening on http://${HOST}:${PORT}`);
   });
+  // A live fica horas no mesmo pedido HTTP. Sem isto, o Node fecha o pedido aos 5 min.
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
 }
 
 export { createAppServer };
