@@ -1,442 +1,218 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Teste em cerca de 20 minutos. Não precisa de público: use a privacidade
-"Apenas eu" no Live Producer.
+Versão 1.1.0 (app desktop). Teste em cerca de 15 minutos.
 
-Também pode testar tudo **sem Facebook**: na secção 4 o programa grava
-para um ficheiro local. Não precisa de Stream Key nem de ligação à Meta.
+O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
 ## Antes de começar
 
-- Windows 10 ou 11, com Python 3.10 ou mais recente.
-- `facebook_live_streamer.py` e `requirements.txt` na **mesma pasta**.
-- FFmpeg instalado no PATH (`ffmpeg -version` responde) **ou** `ffmpeg.exe`
-  na pasta do script.
-- Stream Key do Facebook: Live Producer > "Configuração de transmissão" >
-  "Chave de transmissão". Só é precisa para o modo Facebook Live; no modo
-  ficheiro pode saltar este ponto.
-- Uma webcam e um microfone ligados.
-- Para alertas da API: Access Token e Live Video ID (aba "Alertas & API").
-  O F11 funciona sem token.
+- Windows 10 ou 11, x64.
+- O zip portátil. O instalador NSIS é opcional e só existe se o criar localmente.
+- Opcional: FFmpeg no `PATH`. Só é usado para mostrar o comando equivalente de transmissão.
+- Uma webcam e um microfone, se quiser testar a cena completa.
+- Para os alertas: um Access Token e um Live Video ID do Facebook.
 
-## 1. Instalar
+## 1. Abrir a app
 
-Abra o PowerShell na pasta do script e execute:
+### Com o zip portátil
 
-```powershell
-py -m pip install --upgrade pip
-py -m pip install -r requirements.txt
-ffmpeg -version
-```
+1. Abra o repositório no GitHub e vá a **Actions > Build Windows desktop**.
+2. Abra a execução mais recente com visto verde.
+3. Descarregue o artefacto **FB-Live-Streamer-Windows-x64**.
+4. Extraia o zip.
+5. Execute `FB Live Streamer.exe`.
 
-**Esperado:** as 7 bibliotecas instalam sem erro; `ffmpeg -version` mostra
-uma linha "ffmpeg version ...".
+O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > Executar mesmo assim**. O ficheiro não tem assinatura digital.
 
-## 2. Abrir o programa
+### Com o instalador (opcional)
 
-```powershell
-py facebook_live_streamer.py
-```
+Se criar o instalador localmente com `npm run build:desktop`, execute-o e abra o atalho **FB Live Streamer**.
 
-**Esperado:** janela escura com as abas "Transmissão", "Alertas & API" e
-"Consola/Logs". Em 1 a 2 segundos, a consola mostra:
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
-```
-FB Live Streamer v1.0.0 pronto. FFmpeg: ...\ffmpeg.exe
-[AMBIENTE] Tudo pronto: bibliotecas, FFmpeg e filtro azmq.
-[DISPOSITIVOS] N entradas de áudio, M câmaras encontradas.
-```
+## 2. Dar permissões
 
-A ordem das duas últimas linhas pode variar.
+1. No separador **Transmissão**, clique em **Escolher Ecrã / Jogo**.
+2. Escolha o ecrã ou a janela do jogo.
+3. Se a janela de partilha tiver a opção **Partilhar áudio**, marque-a.
 
-Se a mensagem for "Nenhum dispositivo encontrado", o FFmpeg não está a ser
-encontrado. Veja a secção seguinte.
+Na primeira utilização, o Windows pode pedir permissão para a câmara e o microfone. Autorize.
 
-### Se aparecer um aviso [AMBIENTE]
+**Esperado:** o estado **Captura de Ecrã / Jogo** passa a **● ATIVA** e a consola mostra `[CAPTURA] Fonte de ecrã / jogo ligada na cena.`
 
-A janela abre na mesma, mas falta algo no sistema. A consola mostra o que
-falta e o comando para resolver, e a janela mostra uma linha âmbar por cima
-da barra de estado, por exemplo:
+## 3. Separador Transmissão
 
-```
-⚠ Ambiente: bibliotecas: pygame, pyzmq. Veja a consola para os comandos.
-```
+### Stream Key
 
-A linha âmbar fica visível até fechar a app. Corrija assim:
+- O campo **Stream Key do Facebook** aceita a chave do Live Producer.
+- Use o botão do olho para mostrar ou ocultar a chave.
+- **Guardar config** guarda a configuração no armazenamento local.
+- **Recarregar** volta a ler a configuração guardada.
 
-| Mensagem na consola | O que fazer |
-|---|---|
-| `Falta a biblioteca 'X'` | Feche a app e execute `py -m pip install -r requirements.txt` |
-| `FFmpeg nao encontrado` | Instale o build "release full" de gyan.dev, ponha a pasta `bin` no PATH (ou `ffmpeg.exe` na pasta do script) e reabra o terminal |
-| `Este FFmpeg nao tem o filtro 'azmq'` | Use o build "release full" de gyan.dev; sem ele o F10 não garante o mute |
-| `O codificador 'X' nao funcionou` | A placa ou o driver não suporta esse codificador. Escolha "CPU (libx264)" em "Codificador de hardware" |
-| `N problema(s). Corrija...` | É só o resumo: trate das linhas acima e abra a app outra vez |
+A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona sem ela.
 
-Depois de corrigir, abra a app outra vez. **Esperado:** a linha âmbar
-desaparece e a consola mostra `[AMBIENTE] Tudo pronto: ...`.
+### Ecrã, microfone e áudio do jogo
 
-### Teste rápido antes da primeira live
+- **Captura de Ecrã / Jogo**: mostra **● ATIVA** ou **● SEM ECRÃ**. O botão muda entre **Escolher Ecrã / Jogo** e **Trocar Ecrã / Janela do Jogo**.
+- **Microfone**: escolha o dispositivo na lista. A opção `(nenhum)` desliga o microfone.
+- **Áudio do sistema / Desktop**: escolha **Áudio do ecrã / separador (WebRTC)**, `(nenhum)` ou um dispositivo. A escolha entra no comando equivalente. Para captar o áudio do jogo no painel, marque **Partilhar áudio** na janela de partilha.
+- **Procurar dispositivos**: atualiza as listas. Os nomes só aparecem depois de dar permissão ao microfone.
 
-Na aba Transmissão, no fundo da coluna esquerda, clique em
-"🧪 Testar tudo (10 s)". O programa verifica o ambiente, testa o
-codificador escolhido e grava 10 segundos para um ficheiro temporário.
+### Webcam na Cena
 
-**Esperado:** o botão fica "A testar..." durante uns segundos e o rodapé
-mostra algo como:
+- Marque **Ativar** para incluir a webcam.
+- Escolha a câmara na lista, a **Posição** e o **Tamanho**.
+- **Espelhar** e **Cantos arredondados** mudam o aspeto.
+- A foto de teste aparece em **Foto de teste da webcam** quando a câmara abre.
 
-```
-Tudo pronto: ambiente, 'CPU (libx264)' e 10 s de gravação (1,2 MB).
-```
+### Overlay na Cena
 
-A consola repete a linha com `[TESTE]`. O ficheiro temporário é apagado.
+- Marque **Ativar**.
+- Clique em **Escolher imagem PNG/Logo** e abra um ficheiro PNG, WebP, JPEG ou SVG.
+- O botão com o ícone do caixote remove o overlay.
+- Escolha a posição. **Tamanho** e **Opacidade** mudam a imagem.
+- A posição **Ecrã Inteiro (Moldura)** usa a imagem como moldura.
 
-Se faltar algo, o rodapé mostra o problema concreto (por exemplo
-`⚠ Ambiente: FFmpeg em falta...` ou `Codificador '...' falhou: ...`) e a
-consola explica como resolver. Os erros do FFmpeg aparecem já traduzidos,
-por exemplo `Dispositivo ocupado...` ou `Disco cheio...`.
+### Ficheiro de gravação
 
-### Teste de upload
+- O nome predefinido é `teste_stream.webm`.
+- O botão da pasta muda o nome para `gravacao_live.webm` ou repõe `teste_stream.webm`.
+- Na gravação, o ficheiro é descarregado quando clica em **Parar Gravação**.
 
-Clique em "📶 Testar upload". O programa envia 3 MB anónimos para
-`speed.cloudflare.com` e mede a velocidade. Demora alguns segundos.
+### Qualidade e codificador
 
-- `✓ Upload: 8.2 Mbps. A ligação aguenta os 3500 kbps.`
-- `⚠ Upload: 3.6 Mbps. Não aguenta os 3500 kbps. Use '720p 30fps (2500 kbps)'.`
-- Sem resposta em 15 s: a ligação é demasiado lenta para a live.
+- **Qualidade**: `720p 30fps (2500 kbps)`, `720p 60fps (3500 kbps)` ou `1080p 60fps (4500 kbps)`.
+- **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
+- A etiqueta **A usar** mostra a escolha durante a transmissão.
 
-Se aparecer o aviso, escolha "720p 30fps (2500 kbps)" em "Qualidade".
-
-### Webcam antes da live
-
-Ao clicar em "Iniciar", o programa abre a webcam escolhida e tira uma foto.
-Se outro programa (OBS, Teams, a app da câmara) estiver a usar a câmara, a
-live não arranca e o rodapé mostra
-`⚠ Webcam ou placa de captura ocupada...`. Feche esse programa e tente outra
-vez.
-
-Se a webcam abrir, a foto aparece no fundo da coluna esquerda e a live
-continua normalmente.
-
-## 3. Escolher dispositivos
-
-Na aba "Transmissão":
-
-1. Em "Microfone", escolha o microfone que usa. Fale e confirme que o
-   Windows mostra nível no dispositivo (Definições > Som).
-2. Em "Áudio do sistema / Desktop", escolha "Stereo Mix" ou
-   "CABLE Output (VB-Audio Virtual Cable)". Se a lista não tiver nenhum,
-   ative o Stereo Mix em Painel de Controlo > Som > Gravação.
-3. Em "Webcam", escolha a câmara e marque "Ativar Webcam".
-4. Em "Posição da webcam no ecrã", escolha "Canto Inferior Direito".
-5. Em "Qualidade", fique com "720p 60fps (3500 kbps)".
-6. Em "Codificador de hardware", escolha "NVIDIA NVENC" (ou "CPU" se não
-   tiver placa NVIDIA).
-7. Clique em "Guardar config".
-
-**Esperado:** aparece `[CONFIG] Guardado em ...\config.json` e o ficheiro
-`config.json` fica ao lado do script. Ao reabrir o programa, as escolhas
-continuam iguais.
-
-## 4. Gravar para ficheiro (teste sem Facebook)
-
-Testa webcam, microfone, F10 e F11 sem publicar nada. Não precisa de
-Stream Key nem de ligação ao Facebook.
-
-1. Na aba "Transmissão", no campo "Ficheiro de gravação", indique onde
-   gravar. Escreva o caminho ou use o botão 📁. O nome por omissão é
-   `teste_stream.mkv`, na pasta do script. As extensões `.mp4`, `.mkv` e
-   `.flv` funcionam.
-
-   **Porquê `.mkv`:** o índice do MKV fica espalhado pelo ficheiro. Se o
-   programa for fechado à força (Gestor de tarefas, falha de energia), o que
-   já foi gravado continua a abrir. Um MP4 normal guarda o índice só no fim
-   e perde tudo. Se escolher `.mp4`, o programa grava-o em fragmentos para
-   sobreviver ao mesmo caso.
-2. Clique em "● Gravar". Se o ficheiro já existir, aparece uma caixa de
-   aviso antes de o substituir. Clique em "Não" e escolha outro nome se
-   quiser guardar a gravação antiga.
-
-**Esperado na consola:**
-
-```
-[REC] A gravar para: C:\...\teste_stream.mkv
-[REC] Use 'Parar' para fechar o ficheiro.
-```
-
-O topo muda para "● A GRAVAR" e o relógio começa a contar.
-
-3. Confirme a webcam: aparece uma caixa pequena no canto escolhido, com a
-   sua imagem.
-4. Fale ao microfone e carregue em **F10**. **Esperado:** o indicador fica
-   "● MUTADO" e a consola escreve `[MIC] Audio enviado MUDO (FFmpeg).`
-   Carregue outra vez em F10 para voltar a voz.
-5. Carregue em **F11**. **Esperado:** a caixa de teste aparece no vídeo e o
-   som toca (se escolheu um ficheiro de som).
-6. Clique em "■ Parar Gravação".
-
-**Esperado na consola, ao parar:**
-
-```
-[REC] A fechar o ficheiro...
-[REC] Gravacao terminada.
-[REC] Gravacao guardada em: C:\...\teste_stream.mkv
-```
-
-O rodapé mostra `Gravação guardada: C:\...\teste_stream.mkv`.
-
-Também pode fechar a janela a meio da gravação: o programa fecha o
-ficheiro antes de sair, e o vídeo fica reproduzível.
-
-O ficheiro fica no caminho que indicou no passo 2. Abra-o no VLC ou no
-Windows Media Player. **Esperado:** o ecrã, a webcam, a voz e o banner do
-F11 no topo do vídeo.
-
-O que não dá para testar aqui: a Graph API (seguidores, estrelas) só corre
-no modo Facebook Live. Para isso, use a secção 7.
-
-Para guardar este destino para a próxima vez, clique em "Guardar config".
-
-## 5. Primeira live
-
-Antes de entrar em direto, abra a aba "Pré-visualização" e clique em
-"▶ Abrir pré-visualização". É o mesmo vídeo que vai para a live, com o jogo
-e a webcam. O áudio não toca. A captura é do monitor, por isso a janela da
-app também aparece na imagem; num PC com um só monitor, confirme a posição
-da webcam e do alerta. Se iniciar a live com a pré-visualização aberta, a
-app fecha-a sozinha. Se outro programa estiver a usar a webcam, a
-pré-visualização não abre.
-
-1. Cole a Stream Key no campo oculto. Use o botão 👁 para confirmar.
-2. Clique em "▶ Iniciar Live".
-
-**Esperado na consola:**
-
-```
-[FFMPEG] ddagrab disponivel: captura rapida ativa.
-[MIC] Mute do stream disponivel (azmq): o audio enviado sera cortado.
-[FFMPEG] Captura: ddagrab
-[LIVE] Transmissao iniciada. Aguarde alguns segundos no Facebook.
-```
-
-O topo muda para "● EM DIRETO", o relógio começa a contar e o botão
-"Iniciar" fica desativado.
-
-Ao lado do relógio aparecem as estatísticas da live, como no painel do OBS:
-`30 fps · 3500 kbps · 1.00x`. Se a velocidade ficar abaixo de 0.95x, o valor
-fica laranja e o rodapé avisa que o codificador está sobrecarregado.
-
-Se o FFmpeg descartar frames para manter o ritmo, aparece também
-`N frames descartados`. Esse número conta frames que o FFmpeg deitou fora;
-não conta pacotes perdidos na internet. Um 0 ou N/A não garante uma rede
-perfeita, por isso não aparece no topo.
-
-Enquanto a live corre, o Windows não entra em suspensão e o ecrã não
-desliga. A consola mostra `[SISTEMA] Suspensao do Windows bloqueada...`.
-Ao parar, mostra `[SISTEMA] Suspensao do Windows normal outra vez.`
-
-Se o NVENC ou o AMF falhar e a live arrancar em CPU, o rodapé mostra
-`A usar CPU (libx264): '...' falhou no arranque. Veja a consola.`
-
-Junto ao título "Codificador de hardware" aparece `A usar: ...` com o
-codificador real. Fica laranja quando houve troca e cinzento quando não houve.
-
-**Esperado no Facebook:** em 10 a 30 segundos, o Live Producer mostra a
-pré-visualização com o jogo, a webcam pequena no canto, a voz no microfone
-e o som do jogo.
-
-Se aparecer "Arranque falhou" ou "Falha ao iniciar": o programa já tenta
-"CPU (libx264)" sozinho. A consola mostra
-`O arranque com '...' falhou. A tentar 'CPU (libx264)'.`
-Se voltar a falhar, o problema é a captura; o erro exato fica na consola.
-
-### Se a ligação cair
-
-Se a internet falhar a meio da live, a app não termina logo. O topo muda para
-`● A RECONECTAR 1/3` e o rodapé mostra um aviso com a tentativa e a espera.
-O FFmpeg volta a ligar-se ao Facebook com a mesma Stream Key. Ao todo são 3
-tentativas: depois de 2, 5 e 10 segundos. O relógio continua a contar.
-
-- Se voltar, o topo fica `● EM DIRETO` e o rodapé mostra
-  `Ligação restabelecida. A transmissão continua.`.
-- Se as 3 tentativas falharem, a live para e o rodapé avisa que não foi
-  possível reconectar. A consola tem o erro do FFmpeg.
-- Para desistir antes, clique em "■ Parar Live" (ou F9). A app cancela as
-  tentativas que faltam.
-
-A gravação para ficheiro não tenta reconectar: um ficheiro local não perde a
-ligação.
+A gravação no painel usa o codificador do navegador (WebM). A escolha acima aparece no comando equivalente.
 
 ### Níveis e volumes
 
-A caixa "Níveis e volumes" mostra o microfone e o áudio do jogo/sistema em dB
-e numa barra. A leitura vem do Windows (pycaw). Se o dispositivo não for
-encontrado, aparece "sem leitura" e a app não inventa um zero.
+- **Microfone** e **Jogo / sistema** têm barras de nível e sliders de 0% a 150%.
+- O valor percentual e o nível em dB aparecem à direita.
+- **Mutar Microfone (F10)** corta o áudio enviado. O rodapé mostra **MIC: MUTADO**.
+- Depois de haver som, o programa avisa se o microfone ficar em silêncio 10 s ou o jogo 15 s.
 
-Durante a live, se uma fonte já tiver tido som e ficar muito baixa:
+## 4. Separador Pré-visualização
 
-- microfone: aviso ao fim de 10 segundos;
-- jogo/sistema: aviso ao fim de 15 segundos.
+1. Clique em **Abrir pré-visualização**.
+2. Escolha o ecrã ou a janela, se o programa pedir.
+3. Veja a cena no painel.
 
-O rodapé mostra o aviso e a barra fica laranja. O aviso só se repete se o som
-voltar e cair outra vez. Com o microfone mutado (F10), não há aviso de
-silêncio.
+A pré-visualização mostra a mesma composição da gravação: jogo, webcam, overlay e banner de alerta. Não tem áudio.
 
-### Mixer
+- **Trocar Ecrã** escolhe outra fonte.
+- **Testar Alerta (F11)** mostra o banner de teste.
+- As caixas **Webcam** e **Overlay PNG** ligam e desligam esses elementos.
+- **Fechar pré-visualização** para a captura.
 
-Cada canal tem um slider de volume, de 0% a 150%. Arraste durante a live e o
-som muda logo; o valor fica guardado no `config.json`. As barras mostram o
-som que sai para a live, já com o volume aplicado. O volume é aplicado
-dentro do FFmpeg, por isso não muda o volume do Windows nem o som que ouve
-nos auscultadores.
+**Esperado:** o estado passa a **A receber imagens...** e aparece a imagem do ecrã.
 
-O F10 silencia o microfone sem perder o volume escolhido: ao voltar, o
-microfone regressa ao mesmo valor. Se o FFmpeg não tiver `azmq`, o slider só
-conta no próximo início e a app avisa no rodapé.
+## 5. Testar tudo e testar upload
 
-## 6. Silenciar o microfone (F10)
+- **Testar tudo (10 s)** fecha a pré-visualização, verifica o ambiente e grava 10 s da composição.
+- **Testar upload** envia 3 MB para o servidor local do programa.
 
-1. Com a live a correr, carregue em **F10**.
-2. Fale perto do microfone.
+**Esperado no teste completo:** o rodapé mostra `Tudo pronto: ambiente, '...' e 10 s de gravação (X MB).`
 
-**Esperado:** o indicador fica "● MUTADO" a vermelho, o rodapé mostra
-"MIC: MUTADO" e a consola escreve:
+**Esperado no upload:** o rodapé mostra a velocidade medida e uma mensagem sobre a qualidade a usar.
 
-```
-[MIC] Audio enviado MUDO (FFmpeg).
-```
+O teste completo não abre o microfone nem pede um novo ecrã. Teste esses dois com a pré-visualização e a gravação.
 
-O medidor de áudio do Live Producer tem de cair para zero. O som do jogo
-continua.
+No portátil, o teste de upload mede a ligação interna com o servidor do programa. Não é um teste à velocidade da internet.
 
-3. Carregue outra vez em F10. **Esperado:** "● ATIVO", a voz volta, a
-   consola escreve `[MIC] Audio enviado ATIVO (FFmpeg).`
+## 6. Gravar sem Facebook
 
-Se o medidor **não** cair, a etiqueta por baixo do botão fica amarela com
-"AVISO: mute sem garantia". Nesse caso o F10 só silenciou o Windows.
-Confirme que `pyzmq` está instalado e que o FFmpeg tem o filtro `azmq`.
+1. Confirme o nome em **Ficheiro de gravação**.
+2. Clique em **Gravar**.
 
-## 7. Alertas
+**Esperado:** o estado passa a **● A GRAVAR**, o cronómetro conta e o cabeçalho mostra fps, kbps e velocidade.
 
-Os alertas da Graph API só correm no modo Facebook Live. O F11 funciona
-sempre.
+3. Fale para o microfone e reproduza som no jogo. Confirme que as barras de **Níveis e volumes** se mexem.
+4. Clique em **Parar Gravação**.
+5. Escolha onde guardar o ficheiro `.webm`.
 
-No canto inferior direito desta aba, o programa mostra a idade da última
-leitura bem-sucedida, por exemplo `API: OK — última leitura há 5 s.`.
-O texto fica âmbar se as leituras pararem.
+O ficheiro abre no VLC ou no navegador. Este teste não precisa de Stream Key nem de ligação ao Facebook.
 
-Se o token expirar, a linha fica vermelha com
-`API: token inválido ou expirado...` e o rodapé avisa uma vez. Cole um token
-novo na aba, pare a live e arranque outra vez.
+## 7. Separador Alertas & API
 
-1. Aba "Alertas & API": cole o Access Token e o Live Video ID da live.
-2. Deixe as quatro caixas marcadas.
-3. Em "Som do alerta", escolha um `.mp3` ou `.wav` e deixe
-   "Reproduzir som nos alertas" marcado.
-4. Clique em "🔔 Testar Alerta (F11)".
+1. Cole o **Facebook Access Token**. Use o olho para o mostrar ou ocultar.
+2. Preencha o **Live Video ID**.
+3. O **Page ID (opcional)** pode ficar vazio. O programa tenta detetá-lo.
+4. Escolha os **Tipos de alerta**: seguidores, apoiantes, estrelas, partilhas e reações.
+5. Em **Som do alerta**, use **Escolher .mp3/.wav**, **Ouvir** e **Repor padrão**.
+6. Marque **Reproduzir som nos alertas**.
+7. Escolha a **Posição no vídeo** e a **Cor da borda do banner**.
+8. Clique em **Testar Alerta (F11)**.
 
-**Esperado:** durante 5 segundos aparece no topo central do vídeo a caixa
-"Teste de alerta: João enviou 100 Estrelas!", toca o som e surge o mesmo
-aviso azul dentro da janela. Depois o banner desaparece sozinho.
+**Esperado:** o banner aparece durante 5 segundos e a consola mostra `[ALERTA] ...`. O som toca se **Reproduzir som nos alertas** estiver marcado.
 
-Na consola: `[ALERTA] Teste de alerta: João enviou 100 Estrelas!`
+A linha de estado da API muda entre:
 
-5. Peça a alguém um comentário com "10 estrelas" na live.
-   **Esperado:** em até cerca de 6 segundos, banner e som com o nome da
-   pessoa. Se a Meta recusar o endpoint de Stars, o programa deteta a
-   mensagem nos comentários.
+- `API: à espera da live.`
+- `API: à espera da primeira leitura...`
+- `API: OK — última leitura há X s.`
+- `API: token inválido ou expirado. ...`
 
-## 8. Parar e fechar
+A monitorização começa com **Iniciar Live** e para com **Parar Live**. Com o token e o Live Video ID preenchidos, consulta a Graph API a cada 3 segundos.
 
-1. Clique em "■ Parar Live".
+Permissões do token: `pages_read_engagement`, `pages_read_user_content`, `read_insights`, `publish_video`.
 
-**Esperado:** botão "Iniciar" volta a estar ativo, "Parar" fica
-desativado, o selo passa a "● PARADO", o relógio volta a `00:00:00` e a
-consola mostra:
+## 8. Iniciar Live
 
-```
-[LIVE] A encerrar o FFmpeg...
-[LIVE] Transmissao parada.
-```
+1. Preencha a **Stream Key do Facebook**.
+2. Confirme o ecrã, o microfone e a qualidade.
+3. Clique em **Iniciar Live**.
 
-O Live Producer termina a transmissão em alguns segundos.
+**Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta, as estatísticas aparecem e a consola mostra o comando equivalente:
 
-2. Feche a janela no X.
+`[FFMPEG] Pipeline equivalente: ...`
 
-**Esperado:** a janela desaparece logo, o `config.json` é gravado, o
-processo termina e o microfone do Windows fica ativo outra vez.
+A chave aparece como `***` na consola. A monitorização dos alertas começa.
 
-## 9. Atalhos
+**Limitação desta versão:** o vídeo é composto e gravado em memória no painel, mas ainda não é enviado para o Facebook. Não há envio RTMPS no código. Confirme apenas o estado, as estatísticas e o comando equivalente.
 
-- **F9** com a live parada inicia a live; outra vez, pára. A gravação usa o
-  botão "● Gravar", não o F9.
-- **F11** dispara o alerta de teste em qualquer momento.
-- **F10** funciona com ou sem live (sem live, só silencia o Windows).
+4. Clique em **Parar Live** para terminar.
 
-Se os atalhos não fizerem nada dentro do jogo, execute o programa como
-Administrador.
+O atalho **F9** inicia ou para a live quando a janela está focada.
 
-## 10. Logs
+## 9. Separador Consola/Logs
 
-O programa escreve `fblive.log` na pasta do script, com data, hora e nível.
-Quando passa de 1 MB, roda: `fblive.log.1`, `.2` e `.3` (o mais antigo é
-apagado). No máximo ocupa cerca de 4 MB.
+- Mostra as mensagens com a hora.
+- As mensagens de erro são vermelhas e os avisos amarelos.
+- **Limpar consola** apaga a lista.
+- Copie as mensagens ao pedir ajuda. A Stream Key fica oculta.
 
-Se algo falhar depois de fechar a janela, abra esse ficheiro ou envie-o. Tem
-as mesmas linhas da consola.
+## 10. Atalhos
 
-**Diagnóstico sem abrir a app.** No CMD, na pasta da app:
+| Tecla | Ação |
+| --- | --- |
+| F9 | Iniciar a live ou parar a sessão atual |
+| F10 | Mutar ou ativar o microfone |
+| F11 | Mostrar o alerta de teste |
 
-```
-"FB Live Streamer.exe" --doctor
-```
+Os atalhos só funcionam com a janela focada.
 
-Não abre a janela. Testa o FFmpeg, o codificador, o filtro `drawtext`, os
-comandos da live e da pré-visualização, e a escrita na pasta. O resultado
-fica em `doctor.txt`, ao lado do `.exe`. Cada linha tem `[OK]`, `[AVISO]` ou
-`[ERRO]`. O workflow do GitHub corre este teste e os testes automáticos; um
-`[ERRO]` impede a publicação dos artefactos.
+## 11. Problemas comuns
 
-## 11. Segredos no config.json
+- **A janela não abre:** feche outras instâncias do programa. A app usa a porta local 3210.
+- **Sem dispositivos na lista:** autorize o microfone e a câmara no Windows e clique em **Procurar dispositivos**.
+- **A partilha de ecrã foi cancelada:** clique outra vez em **Escolher Ecrã / Jogo**.
+- **Sem áudio do jogo:** repita a partilha e marque **Partilhar áudio**.
+- **Microfone sem som:** confirme o dispositivo, o volume e se o botão mostra **Mutar Microfone**.
+- **API com token inválido:** gere um token novo no Graph API Explorer.
+- **Aviso do SmartScreen:** use **Mais informações > Executar mesmo assim**.
 
-A Stream Key e o Access Token são gravados cifrados com a proteção do Windows
-(DPAPI). Só a sua conta neste PC os consegue ler. O ficheiro deixa de mostrar
-os valores em texto simples.
+## 12. Lista final
 
-Uma config antiga, em texto simples, continua a abrir normalmente. Ao clicar
-em "Guardar config" (ou ao fechar a app), os dois campos passam a cifrados.
-
-Se copiar o `config.json` para outro PC ou para outra conta do Windows, esses
-dois campos ficam vazios: cole a Stream Key e o token outra vez.
-
-## Testes sem interface
-
-O ficheiro `testes.py` verifica o comando FFmpeg, o modo ficheiro, o mute,
-o ambiente e o fecho, sem abrir a janela:
-
-```powershell
-py testes.py
-```
-
-Precisa do FFmpeg no PATH. Para indicar outro executável:
-
-```powershell
-$env:FFMPEG = "C:\ffmpeg\bin\ffmpeg.exe"
-py testes.py
-```
-
-**Esperado:** no fim, `OK`. Os testes que precisam de FFmpeg ou `pyzmq`
-são saltados quando faltam, e o resumo mostra quantos foram saltados.
-
-## Se algo falhar
-
-| Sintoma | Causa provável | O que fazer |
-|---|---|---|
-| "Sem dispositivos" | FFmpeg não encontrado | Instale o FFmpeg e confirme `ffmpeg -version` |
-| "Arranque falhou" com NVENC | Placa/driver NVIDIA | O programa tenta "CPU (libx264)" sozinho. Se voltar a falhar, escolha "CPU" nas definições |
-| Sem som do jogo | Sem Stereo Mix / VB-Cable | Ative o Stereo Mix ou instale o VB-Cable |
-| Etiqueta amarela de mute | Falta `pyzmq` ou `azmq` | `py -m pip install pyzmq` e use um FFmpeg de gyan.dev |
-| "[API] Token invalido" | Token expirado (1 a 2 h) | Gere um token novo no Graph API Explorer |
-| Atalhos não reagem | Jogo bloqueia teclas | Execute como Administrador |
-| "Dispositivo ocupado..." | Webcam ou placa a ser usada por outro programa | Feche OBS, Teams, a app da câmara, etc. e tente outra vez |
-| "Disco cheio..." | Pouco espaço na pasta de destino | Liberte espaço ou escolha outra pasta |
-| "Sem ligação ao Facebook..." | Internet ou Stream Key | Confirme a rede e cole a chave outra vez |
+1. A app abre e mostra **● PARADO**.
+2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA**.
+3. A pré-visualização mostra jogo, webcam e overlay.
+4. **Testar tudo (10 s)** termina com `Tudo pronto: ...`.
+5. **Gravar** cria um `.webm` que abre no VLC.
+6. **F10** muda o rodapé entre **MIC: ATIVO** e **MIC: MUTADO**.
+7. **F11** mostra o banner e toca o som, se estiver ligado.
+8. **Guardar config** e **Recarregar** mantêm os valores.
+9. **Iniciar Live** mostra **● EM DIRETO** e o comando equivalente na consola.
+10. **Parar Live** volta a **● PARADO**.
