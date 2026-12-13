@@ -195,13 +195,17 @@ export function useGraphMonitor({ getConfig, onAlert, onLog }: UseGraphMonitorOp
   }, [getConfig, onAlert, onLog]);
 
   const stop = useCallback(() => {
+    const wasRunning = runningRef.current || timerRef.current !== null;
     runningRef.current = false;
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
-    setStatus((prev) => ({ ...prev, running: false }));
-  }, []);
+    setStatus((prev) => (prev.running ? { ...prev, running: false } : prev));
+    if (wasRunning) {
+      onLog('[API] Monitorização de eventos parada.', 'info');
+    }
+  }, [onLog]);
 
   const start = useCallback(() => {
     const cfg = getConfig();

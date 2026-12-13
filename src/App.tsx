@@ -156,14 +156,16 @@ export default function App() {
     onFooter: setFooterText,
   });
 
-  // Quando a sessao termina (normal ou por erro), encerra a live no Facebook.
+  // Quando a sessao termina (normal ou por erro), para a monitorizacao da
+  // Graph API e, se a opcao estiver ligada, encerra a live no Facebook.
   useEffect(() => {
     onSessionStoppedRef.current = (wasLive) => {
       if (!wasLive) return;
+      graphMonitor.stop();
       if (!configRef.current.auto_end_live) return;
       void facebook.endLive(true);
     };
-  }, [facebook.endLive]);
+  }, [facebook.endLive, graphMonitor.stop]);
 
   const handleOverlayFilePicked = useCallback(
     (file: File | null) => {

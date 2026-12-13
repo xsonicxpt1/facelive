@@ -9,11 +9,13 @@ import {
   SELFTEST_SECONDS,
   type LogLevel,
   type MediaDeviceOption,
+  type ResolutionProfile,
   type StreamRunState,
   type StreamStats,
   type StreamerConfig,
 } from '../types/streamer';
 import type { DesktopSource } from '../types/desktop';
+import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
 
 interface SourceChoice {
@@ -104,6 +106,28 @@ async function openLiveSender(
     resolution: cfg.resolution,
     encoder: cfg.encoder,
   });
+
+  // Valida primeiro, sem corpo em streaming. Se o servidor recusar, o erro
+  // chega depressa e nao deixa a reconexao presa.
+  let prepare: Response;
+  try {
+    prepare = await fetch('/api/live/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        key: cfg.stream_key.trim(),
+        resolution: cfg.resolution,
+        encoder: cfg.encoder,
+      }),
+    });
+  } catch {
+    throw new Error('Nao foi possivel ligar ao servidor local para o envio RTMPS.');
+  }
+  if (!prepare.ok) {
+    const detail = (await prepare.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(detail?.error || `O servidor recusou o envio (HTTP ${prepare.status}).`);
+  }
+  await prepare.json().catch(() => null);
 
   let response: Response;
   // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
@@ -224,26 +248,27 @@ async function openLiveSender(
   }
   window.clearTimeout(startTimer);
 
+  // A conversao Blob -> ArrayBuffer e assincrona. A fila garante que os
+  // blocos entram no corpo pela ordem em que o MediaRecorder os entregou.
+  const writer = createOrderedBlobWriter((chunk) => {
+    if (closed || !sink.controller) return;
+    try {
+      sink.controller.enqueue(chunk);
+    } catch {
+      // O pedido ja fechou.
+    }
+  });
+
   const push = (blob: Blob) => {
-    if (closed || blob.size === 0) return;
-    void blob
-      .arrayBuffer()
-      .then((data) => {
-        if (closed || !sink.controller) return;
-        try {
-          sink.controller.enqueue(new Uint8Array(data));
-        } catch {
-          // O pedido ja fechou.
-        }
-      })
-      .catch(() => {
-        // ignore
-      });
+    if (closed || stopping) return;
+    writer.push(blob);
   };
 
   const stop = async () => {
     if (stopping) return;
     stopping = true;
+    // Deixa entrar no corpo todos os blocos que ja foram entregues.
+    await writer.wait();
     closed = true;
     try {
       sink.controller?.close();
@@ -323,6 +348,14 @@ export function useStreamEngine({
   const liveSenderRef = useRef<LiveSender | null>(null);
   const stopSessionRef = useRef<(() => Promise<void>) | null>(null);
   const stoppingRef = useRef(false);
+  const combinedStreamRef = useRef<MediaStream | null>(null);
+  const recorderMimeRef = useRef('');
+  const liveGenerationRef = useRef(0);
+  const reconnectingRef = useRef(false);
+  const reconnectAbortRef = useRef(false);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectCancelRef = useRef<(() => void) | null>(null);
+  const handleLiveDropRef = useRef<(error: string | null) => void>(() => {});
   const recordedChunksRef = useRef<Blob[]>([]);
   const compositorTimerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -1090,6 +1123,227 @@ export function useStreamEngine({
     }
   }, [busy, captureWebcamSnapshot, getConfig, onFooter, onLog, selectScreenSource, selftestRunning, startCompositorLoop, stopPreview]);
 
+  // Espera cancelavel entre tentativas de reconexao.
+  const waitForReconnect = useCallback((ms: number): Promise<boolean> => {
+    return new Promise((resolve) => {
+      if (reconnectAbortRef.current) {
+        resolve(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        reconnectCancelRef.current = null;
+        resolve(!reconnectAbortRef.current);
+      }, ms);
+      reconnectTimerRef.current = timer;
+      reconnectCancelRef.current = () => {
+        window.clearTimeout(timer);
+        reconnectTimerRef.current = null;
+        reconnectCancelRef.current = null;
+        resolve(false);
+      };
+    });
+  }, []);
+
+  // Cria um novo gravador no mesmo stream combinado. A imagem e o audio
+  // continuam a correr; so o envio para o servidor recomeca.
+  const startRecorder = useCallback(
+    (stream: MediaStream, sender: LiveSender | null, profile: ResolutionProfile): MediaRecorder => {
+      const mimeType = recorderMimeRef.current;
+      const recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        videoBitsPerSecond: profile.bitrate * 1000,
+      });
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (ev) => {
+        if (!ev.data || ev.data.size === 0) return;
+        recordedBytesWindowRef.current += ev.data.size;
+        if (sender) {
+          sender.push(ev.data);
+        } else {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.start(500);
+      return recorder;
+    },
+    [],
+  );
+
+  // Para o gravador atual e limpa a referencia.
+  const stopCurrentRecorder = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  // A ligacao caiu: mantem a cena e o audio, para o gravador antigo e tenta
+  // reconectar 3 vezes, com esperas de 2, 5 e 10 segundos.
+  const handleLiveDrop = useCallback(
+    async (error: string | null) => {
+      if (stoppingRef.current || reconnectingRef.current || runStateRef.current !== 'live') return;
+      reconnectingRef.current = true;
+      reconnectAbortRef.current = false;
+
+      const oldRecorder = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (oldRecorder && oldRecorder.state !== 'inactive') {
+        try {
+          oldRecorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      const oldSender = liveSenderRef.current;
+      liveSenderRef.current = null;
+      if (oldSender) {
+        void oldSender.stop();
+      }
+      // Invalida os callbacks do envio antigo.
+      liveGenerationRef.current += 1;
+
+      runStateRef.current = 'reconnecting';
+      setRunState('reconnecting');
+      onLog(error ? `[LIVE] ${error}` : '[LIVE] Ligacao perdida.', 'warning');
+      onFooter('A reconectar com o Facebook...');
+
+      const delays = [2000, 5000, 10000];
+      let captureLost = false;
+      for (let attempt = 0; attempt < delays.length; attempt += 1) {
+        if (reconnectAbortRef.current || stoppingRef.current) {
+          reconnectingRef.current = false;
+          return;
+        }
+        const seconds = delays[attempt] / 1000;
+        onLog(`[LIVE] Tentativa ${attempt + 1} de 3 em ${seconds} s.`, 'warning');
+        onFooter(`A reconectar em ${seconds} s (tentativa ${attempt + 1} de 3)...`);
+        const waitOk = await waitForReconnect(delays[attempt]);
+        if (!waitOk || reconnectAbortRef.current || stoppingRef.current) {
+          reconnectingRef.current = false;
+          return;
+        }
+
+        const combined = combinedStreamRef.current;
+        if (!combined || combined.getVideoTracks().every((track) => track.readyState === 'ended')) {
+          captureLost = true;
+          onLog('[LIVE] A captura de ecra terminou. Nao e possivel reconectar.', 'error');
+          onFooter('⚠ A captura terminou. A transmissao vai parar.');
+          break;
+        }
+
+        const cfg = getConfig();
+        const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+        const generation = ++liveGenerationRef.current;
+        let attemptSender: LiveSender | null = null;
+        let attemptActive = true;
+        let attemptEndError: string | null = null;
+        let resolveAttemptEnded: () => void = () => {};
+        const attemptEnded = new Promise<void>((resolve) => {
+          resolveAttemptEnded = resolve;
+        });
+        onFooter(`A reconectar (tentativa ${attempt + 1} de 3)...`);
+
+        try {
+          attemptSender = await openLiveSender(cfg, {
+            onLog,
+            onStarted: (encoder) => setEncoderInUse(encoder),
+            onEnded: (err) => {
+              if (generation !== liveGenerationRef.current) return;
+              if (stoppingRef.current) return;
+              if (attemptActive) {
+                attemptEndError = err;
+                resolveAttemptEnded();
+                return;
+              }
+              handleLiveDropRef.current(err);
+            },
+          });
+          if (reconnectAbortRef.current || stoppingRef.current) {
+            void attemptSender.stop();
+            reconnectingRef.current = false;
+            return;
+          }
+          liveSenderRef.current = attemptSender;
+          startRecorder(combined, attemptSender, profile);
+
+          // A ligacao tem de aguentar 3 s para contar como reconectada.
+          onFooter(`Ligacao aberta. A confirmar (tentativa ${attempt + 1} de 3)...`);
+          const stable = await Promise.race([
+            new Promise<boolean>((resolve) => {
+              window.setTimeout(() => resolve(true), 3000);
+            }),
+            attemptEnded.then(() => false),
+          ]);
+
+          if (!stable || attemptEndError) {
+            attemptActive = false;
+            const msg = attemptEndError || 'A ligacao caiu logo apos abrir.';
+            stopCurrentRecorder();
+            liveSenderRef.current = null;
+            void attemptSender.stop();
+            onLog(`[LIVE] Tentativa ${attempt + 1} falhou: ${msg}`, 'warning');
+            onFooter(`A tentativa ${attempt + 1} falhou. A tentar outra vez...`);
+            continue;
+          }
+
+          if (reconnectAbortRef.current || stoppingRef.current) {
+            attemptActive = false;
+            stopCurrentRecorder();
+            liveSenderRef.current = null;
+            void attemptSender.stop();
+            reconnectingRef.current = false;
+            return;
+          }
+
+          reconnectingRef.current = false;
+          runStateRef.current = 'live';
+          setRunState('live');
+          attemptActive = false;
+          if (attemptEndError) {
+            // Caiu no instante entre a confirmacao e o estado EM DIRETO.
+            handleLiveDropRef.current(attemptEndError);
+            return;
+          }
+          onLog('[LIVE] Reconectado. A transmissao continua.', 'info');
+          onFooter('Em direto no Facebook.');
+          return;
+        } catch (err) {
+          attemptActive = false;
+          if (attemptSender) {
+            // A ligacao pode ter aberto e falhado logo depois.
+            stopCurrentRecorder();
+            liveSenderRef.current = null;
+            void attemptSender.stop();
+          }
+          const msg = err instanceof Error ? err.message : String(err);
+          onLog(`[LIVE] Tentativa ${attempt + 1} falhou: ${msg}`, 'warning');
+          onFooter(`A tentativa ${attempt + 1} falhou. A tentar outra vez...`);
+        }
+      }
+
+      reconnectingRef.current = false;
+      if (reconnectAbortRef.current || stoppingRef.current) return;
+      if (!captureLost) {
+        onLog('[LIVE] As 3 tentativas falharam. A transmissao terminou.', 'error');
+        onFooter('⚠ A transmissao terminou depois de 3 tentativas.');
+      }
+      await stopSessionRef.current?.();
+    },
+    [getConfig, onFooter, onLog, startRecorder, stopCurrentRecorder, waitForReconnect],
+  );
+
+  useEffect(() => {
+    handleLiveDropRef.current = (error) => {
+      void handleLiveDrop(error);
+    };
+  }, [handleLiveDrop]);
+
   const startRecordingOrLive = useCallback(
     async (fileMode: boolean): Promise<boolean> => {
       if (busy || runStateRef.current !== 'stopped' || selftestRunning) return false;
@@ -1174,35 +1428,27 @@ export function useStreamEngine({
         const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
-
-        const recorder = new MediaRecorder(combined, {
-          ...(mimeType ? { mimeType } : {}),
-          videoBitsPerSecond: profile.bitrate * 1000,
-        });
-        mediaRecorderRef.current = recorder;
+        combinedStreamRef.current = combined;
+        recorderMimeRef.current = mimeType;
 
         let liveSender: LiveSender | null = null;
         if (!fileMode) {
+          const generation = ++liveGenerationRef.current;
           try {
             liveSender = await openLiveSender(cfg, {
               onLog,
               onStarted: (encoder) => setEncoderInUse(encoder),
               onEnded: (error) => {
-                if (error) {
-                  onLog(`[LIVE] ${error}`, 'error');
-                  onFooter('⚠ A transmissao caiu. Veja a consola.');
-                } else {
-                  onLog('[LIVE] O envio para o Facebook terminou.', 'info');
-                }
-                if (!stoppingRef.current) {
-                  void stopSessionRef.current?.();
-                }
+                if (generation !== liveGenerationRef.current) return;
+                if (stoppingRef.current) return;
+                handleLiveDropRef.current(error);
               },
             });
             liveSenderRef.current = liveSender;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             mediaRecorderRef.current = null;
+            combinedStreamRef.current = null;
             onLog(`[LIVE] ${msg}`, 'error');
             onFooter(`⚠ ${msg}`);
             stopCompositorLoop();
@@ -1212,16 +1458,7 @@ export function useStreamEngine({
           }
         }
 
-        recorder.ondataavailable = (ev) => {
-          if (!ev.data || ev.data.size === 0) return;
-          recordedBytesWindowRef.current += ev.data.size;
-          if (liveSender) {
-            liveSender.push(ev.data);
-          } else {
-            recordedChunksRef.current.push(ev.data);
-          }
-        };
-        recorder.start(500);
+        startRecorder(combined, liveSender, profile);
 
         startedAtRef.current = Date.now();
         framesDrawnRef.current = 0;
@@ -1279,6 +1516,7 @@ export function useStreamEngine({
       selectScreenSource,
       selftestRunning,
       startCompositorLoop,
+      startRecorder,
       stopCompositorLoop,
     ],
   );
@@ -1286,6 +1524,18 @@ export function useStreamEngine({
   const stopRecordingOrLive = useCallback(async () => {
     if (stoppingRef.current || runStateRef.current === 'stopped') return;
     stoppingRef.current = true;
+
+    // Cancela esperas e tentativas de reconexao pendentes.
+    reconnectAbortRef.current = true;
+    reconnectCancelRef.current?.();
+    reconnectCancelRef.current = null;
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectingRef.current = false;
+    liveGenerationRef.current += 1;
+
     const wasRecording = runStateRef.current === 'recording';
     const cfg = getConfig();
     setBusy(true);
@@ -1316,6 +1566,7 @@ export function useStreamEngine({
 
     stopCompositorLoop();
     releaseCaptureStreams();
+    combinedStreamRef.current = null;
 
     if (wasRecording && recordedChunksRef.current.length > 0) {
       const blob = new Blob(recordedChunksRef.current, { type: recorder?.mimeType || 'video/webm' });
@@ -1618,6 +1869,23 @@ export function useStreamEngine({
 
   useEffect(() => {
     return () => {
+      reconnectAbortRef.current = true;
+      reconnectCancelRef.current?.();
+      reconnectCancelRef.current = null;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      const recorder = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // ignore
+        }
+      }
+      combinedStreamRef.current = null;
       const sender = liveSenderRef.current;
       liveSenderRef.current = null;
       if (sender) {

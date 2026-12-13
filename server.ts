@@ -475,13 +475,15 @@ async function createAppServer(): Promise<void> {
 
     req.pipe(ff.stdin);
 
+    // Se o painel perder a ligacao, fecha o FFmpeg depressa para a primeira
+    // tentativa de reconexao (2 s) nao encontrar a live antiga ativa.
     req.on('aborted', () => {
       ff.stdin.end();
       setTimeout(() => {
         if (activeLive === ff) {
           ff.kill('SIGKILL');
         }
-      }, 8000);
+      }, 1500);
     });
 
     res.on('close', () => {
@@ -491,12 +493,47 @@ async function createAppServer(): Promise<void> {
           if (activeLive === ff) {
             ff.kill('SIGKILL');
           }
-        }, 5000);
+        }, 1500);
       }
     });
   });
 
   app.use(express.json({ limit: '1mb' }));
+
+  // Valida a live antes de abrir o corpo em streaming. Assim os erros
+  // (FFmpeg, chave, live ja ativa) chegam depressa e a reconexao pode tentar
+  // outra vez sem ficar presa.
+  app.post('/api/live/prepare', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { key?: string; resolution?: string; encoder?: string };
+    const key = String(body.key || '').trim();
+    if (!LIVE_KEY_RE.test(key)) {
+      res.status(400).json({ ok: false, error: 'Stream Key invalida.' });
+      return;
+    }
+    if (activeLive) {
+      res.status(409).json({ ok: false, error: 'Ja existe uma transmissao ativa.' });
+      return;
+    }
+
+    const health = await checkServerFfmpeg();
+    if (!health.ffmpegAvailable) {
+      res.status(503).json({
+        ok: false,
+        error: 'FFmpeg nao encontrado. O envio RTMPS precisa do FFmpeg.',
+      });
+      return;
+    }
+
+    const resolutionKey = String(body.resolution || '');
+    const requested = ENCODER_CODECS[String(body.encoder || '')] || 'libx264';
+    const codec = (await encoderAvailable(requested)) ? requested : 'libx264';
+    res.json({
+      ok: true,
+      encoder: codec,
+      fallback: codec !== requested,
+      resolution: resolutionKey || '720p 60fps (3500 kbps)',
+    });
+  });
 
   // Server-side proxy for Facebook Graph API polling
   app.post('/api/graph/poll', async (req: Request, res: Response) => {

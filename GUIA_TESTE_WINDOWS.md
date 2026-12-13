@@ -68,6 +68,16 @@ O programa pode criar a live pela Graph API e preencher a chave e o ID.
 
 O Facebook exige uma conta com pelo menos 60 dias e uma Página ou perfil profissional com pelo menos 100 seguidores. Se a API recusar, a mensagem aparece no cartão e na consola.
 
+### Reconexão automática
+
+Se o envio para o Facebook cair, a app mantém a cena e o áudio. O estado passa a **● A RECONECTAR**.
+
+- A app faz 3 tentativas, com esperas de 2, 5 e 10 segundos antes de cada uma.
+- A ligação tem de aguentar 3 segundos para contar como reconectada.
+- Se as 3 tentativas falharem, a transmissão para. Se **Encerrar a live no Facebook ao parar** estiver marcado, a live também termina.
+- Quando a sessão termina, a monitorização da Graph API também para.
+- **Parar Live** durante a reconexão cancela as tentativas e encerra a live.
+
 ### Ecrã, microfone e áudio do jogo
 
 - **Captura de Ecrã / Jogo**: mostra **● ATIVA** ou **● SEM ECRÃ** e o nome da fonte escolhida. O botão muda entre **Escolher Ecrã / Jogo** e **Trocar Ecrã / Janela do Jogo**.
