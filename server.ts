@@ -292,7 +292,12 @@ async function graphRequest(
   params: Record<string, string>,
   token: string,
   method: 'GET' | 'POST',
-): Promise<{ data: Record<string, unknown> | null; tokenError: boolean; error: string }> {
+): Promise<{
+  data: Record<string, unknown> | null;
+  tokenError: boolean;
+  error: string;
+  errorCode: number;
+}> {
   const cleanVersion = (version || 'v27.0').trim().replace(/^\/+|\/+$/g, '');
   const cleanPath = graphPath.replace(/^\/+/, '');
   const search = new URLSearchParams({ ...params, access_token: token });
@@ -326,7 +331,7 @@ async function graphRequest(
     } | null;
 
     if (resp.ok && !graphError) {
-      return { data: json, tokenError: false, error: '' };
+      return { data: json, tokenError: false, error: '', errorCode: 0 };
     }
 
     const code = Number(graphError?.code || 0);
@@ -335,14 +340,14 @@ async function graphRequest(
     ).split(token).join('***');
 
     if (resp.status === 401 || [102, 190, 463, 467].includes(code)) {
-      return { data: null, tokenError: true, error: 'Token invalido ou expirado.' };
+      return { data: null, tokenError: true, error: 'Token invalido ou expirado.', errorCode: code };
     }
 
     const prefix = graphError?.error_user_title ? `${graphError.error_user_title}: ` : '';
-    return { data: null, tokenError: false, error: `${prefix}${rawMessage}` };
+    return { data: null, tokenError: false, error: `${prefix}${rawMessage}`, errorCode: code };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    return { data: null, tokenError: false, error: `Falha de rede: ${detail}` };
+    return { data: null, tokenError: false, error: `Falha de rede: ${detail}`, errorCode: 0 };
   }
 }
 
@@ -775,6 +780,7 @@ async function createAppServer(): Promise<void> {
         ok: false,
         tokenError: result.tokenError,
         error: result.error,
+        errorCode: result.errorCode,
       });
       return;
     }

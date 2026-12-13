@@ -259,7 +259,7 @@ export default function App() {
     if (configRef.current.auto_create_live) {
       const liveOk = await facebook.ensureLive();
       if (!liveOk) {
-        setFooterText('⚠ Não foi possível criar a live no Facebook. Veja a consola.');
+        setFooterText('⚠ Não foi possível criar a live no Facebook. Veja o cartão Live no Facebook.');
         return;
       }
     }

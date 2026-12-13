@@ -142,9 +142,11 @@ jobs:
         run: |
           $tag = "portable"
           $titulo = "FB Live Streamer - Windows"
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $notas = @"
-          FB Live Streamer para Windows.
+          FB Live Streamer $version para Windows.
 
+          - Erro #10: a app mostra as duas saidas (papel na app Meta ou Stream Key manual).
           - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
           - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.
           - SHA256SUMS.txt: somas SHA-256 dos dois downloads.

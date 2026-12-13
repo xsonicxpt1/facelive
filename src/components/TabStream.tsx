@@ -252,7 +252,14 @@ export function TabStream({
             </a>
           )}
 
-          {facebookError && <p className="text-[11px] text-[#ff5a5a]">{facebookError}</p>}
+          {facebookError && (
+            <div
+              role="alert"
+              className="rounded-md border border-[#5a2a2a] bg-[#241316] p-2 text-[11px] leading-relaxed text-[#ff9a9a] whitespace-pre-line break-words"
+            >
+              {facebookError}
+            </div>
+          )}
 
           <div className="space-y-1">
             <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">

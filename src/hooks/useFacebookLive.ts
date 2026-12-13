@@ -41,6 +41,30 @@ function facebookStatusLabel(status: string): string {
   }
 }
 
+class GraphApiError extends Error {
+  readonly code: number;
+
+  constructor(message: string, code: number) {
+    super(message);
+    this.name = 'GraphApiError';
+    this.code = code;
+  }
+}
+
+const LIVE_API_REVIEW_HELP = [
+  'O Facebook recusou criar a live (erro #10).',
+  'A app Meta ainda não tem live-video-api aprovada para esta conta.',
+  '',
+  'Duas saídas:',
+  '1. Adiciona a conta que gerou o token como Admin, Developer ou Tester da app Meta em developers.facebook.com/apps. Aceita o convite e gera um token novo.',
+  '2. Cria a live manualmente no Live Producer e cola a Stream Key no campo Stream Key do Facebook.',
+].join('\n');
+
+function isLiveApiReviewError(err: unknown, message: string): boolean {
+  const code = err instanceof GraphApiError ? err.code : 0;
+  return code === 10 || /#10|live-video-api/i.test(message);
+}
+
 async function postGraph(
   path: string,
   body: Record<string, unknown>,
@@ -57,7 +81,10 @@ async function postGraph(
     // A resposta nao era JSON.
   }
   if (!resp.ok || data.ok !== true) {
-    throw new Error(String(data.error || `O servidor recusou o pedido (HTTP ${resp.status}).`));
+    throw new GraphApiError(
+      String(data.error || `O servidor recusou o pedido (HTTP ${resp.status}).`),
+      Number(data.errorCode || 0),
+    );
   }
   return data;
 }
@@ -120,9 +147,15 @@ export function useFacebookLive({
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      onLog(`[FACEBOOK] Nao foi possivel criar a live: ${msg}`, 'error');
-      onFooter(`⚠ ${msg}`);
+      const reviewError = isLiveApiReviewError(err, msg);
+      const uiMessage = reviewError ? LIVE_API_REVIEW_HELP : msg;
+      setError(uiMessage);
+      onLog(`[FACEBOOK] Nao foi possivel criar a live: ${uiMessage}`, 'error');
+      onFooter(
+        reviewError
+          ? '⚠ Erro #10: veja as duas saídas no cartão Live no Facebook.'
+          : `⚠ ${msg}`,
+      );
       return false;
     } finally {
       actionBusyRef.current = false;

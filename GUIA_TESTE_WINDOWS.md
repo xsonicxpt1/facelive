@@ -1,33 +1,39 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.1.0 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.1.2 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
 ## Antes de começar
 
 - Windows 10 ou 11, x64.
-- O zip portátil. O instalador NSIS é opcional e só existe se o criar localmente.
+- A release **portable** inclui o instalador NSIS e o zip portátil. Use um deles.
 - O FFmpeg vai dentro do zip portátil. Numa compilação local, instale o FFmpeg e deixe-o no `PATH`.
 - Uma webcam e um microfone, se quiser testar a cena completa.
 - Para os alertas: um Access Token e um Live Video ID do Facebook.
 
 ## 1. Abrir a app
 
-### Com o zip portátil
+### Descarregar
 
 1. Abra https://github.com/xsonicxpt1/facelive/releases/tag/portable
-2. Descarregue **FB-Live-Streamer-Windows.zip**.
-3. Extraia o zip.
-4. Execute `FB Live Streamer.exe`.
+2. Descarregue **FB-Live-Streamer-Setup.exe** (instalador NSIS) ou **FB-Live-Streamer-Windows.zip** (portátil).
 
-Também pode descarregar o mesmo zip em **Actions > Build Windows desktop**, mas esse ficheiro expira em 30 dias. A release não expira.
+A release é privada. Inicie sessão no GitHub para descarregar.
 
-O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > Executar mesmo assim**. O ficheiro não tem assinatura digital.
+O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > Executar mesmo assim**. Os ficheiros não têm assinatura digital.
 
-### Com o instalador (opcional)
+### Com o instalador
 
-Se criar o instalador localmente com `npm run build:desktop`, execute-o e abra o atalho **FB Live Streamer**.
+1. Descarregue **FB-Live-Streamer-Setup.exe** em https://github.com/xsonicxpt1/facelive/releases/download/portable/FB-Live-Streamer-Setup.exe.
+2. Execute o instalador e escolha a pasta, se quiser.
+3. Abra o atalho **FB Live Streamer** no ambiente de trabalho ou no menu Iniciar.
+
+### Com o zip portátil
+
+1. Descarregue **FB-Live-Streamer-Windows.zip** na mesma release.
+2. Extraia o zip.
+3. Execute `FB Live Streamer.exe`.
 
 **Esperado:** a janela abre com o título **FB LIVE STREAMER**, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
@@ -42,7 +48,7 @@ Se o jogo não aparecer, clique em **Atualizar**. Se o jogo estiver em ecrã int
 
 Na primeira utilização, o Windows pode pedir permissão para a câmara e o microfone. Autorize.
 
-**Esperado:** o estado **Captura de Ecrã / Jogo** passa a **● ATIVA**, mostra o nome da fonte, e a consola mostra `[CAPTURA] Fonte ligada na cena: ...`
+**Esperado:** o estado **Captura de Ecrã / Jogo** passa a **● ATIVA**, mostra o nome da fonte, e a consola mostra `[CAPTURA] Fonte ligada na cena: <nome>`. Se a fonte não tiver nome, a mensagem é `[CAPTURA] Fonte de ecrã / jogo ligada na cena.`
 
 ## 3. Separador Transmissão
 
@@ -67,6 +73,15 @@ O programa pode criar a live pela Graph API e preencher a chave e o ID.
 6. Marque **Encerrar a live no Facebook ao parar** para terminar a live quando clicar em **Parar**.
 
 O Facebook exige uma conta com pelo menos 60 dias e uma Página ou perfil profissional com pelo menos 100 seguidores. Se a API recusar, a mensagem aparece no cartão e na consola.
+
+### Erro #10
+
+O erro `#10` significa que a conta não pode usar `live-video-api`. A app mostra duas saídas:
+
+- **Papel na app:** adicione a conta que gerou o token como **Admin**, **Developer** ou **Tester** da app Meta em developers.facebook.com/apps. Aceite o convite e gere um token novo.
+- **Manual:** crie a live no **Live Producer** e cole a **Stream Key** no campo **Stream Key do Facebook**.
+
+A mensagem completa aparece no cartão **Live no Facebook**.
 
 ### Reconexão automática
 
@@ -127,7 +142,7 @@ Na live, o servidor usa o codificador escolhido. Se o hardware não o suportar, 
 2. Escolha o ecrã ou a janela, se o programa pedir.
 3. Veja a cena no painel.
 
-A pré-visualização mostra a mesma composição da gravação: jogo, webcam, overlay e banner de alerta. Não tem áudio.
+A pré-visualização mostra a mesma composição da gravação: jogo, webcam, overlay e banner de alerta. Também capta o áudio do sistema. Esse áudio não é reproduzido na saída de som; o envio para o Facebook só começa com **Iniciar Live**.
 
 - **Trocar Ecrã** escolhe outra fonte.
 - **Testar Alerta (F11)** mostra o banner de teste.
@@ -262,7 +277,31 @@ Os atalhos só funcionam com a janela focada.
 - **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
 - **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
 
-## 12. Lista final
+## 12. Áudio do Windows
+
+O programa capta o som do **dispositivo de reprodução predefinido** do Windows. Se o jogo tocar noutro dispositivo, a captura fica em silêncio.
+
+1. **Dispositivo predefinido:** Definições → Sistema → Som. O dispositivo com o símbolo de verificação tem de ser o mesmo que toca o jogo.
+2. **Modo exclusivo:** Painel de controlo → Som → Reprodução → dispositivo → Propriedades → Avançado. Desmarque **Permitir que as aplicações tomem controlo exclusivo deste dispositivo**.
+3. **Melhorias:** Na mesma aba, marque **Desativar todas as melhorias**. Desligue também o som espacial.
+4. **Bluetooth:** use o perfil **Stereo**, não **Hands-Free**. Confirme que esse dispositivo é o predefinido.
+5. **Acesso remoto:** por Remote Desktop, o loopback pode ficar silencioso. Teste sentado no PC.
+6. **Saída por aplicação:** Definições → Sistema → Som → Misturador de volume. O jogo deve usar **Predefinição**.
+
+### Linhas [CAPTURA]
+
+Com **Incluir áudio do sistema** marcado, a app tenta ligar o loopback do ecrã mesmo quando a fonte já traz áudio. Depois de escolher a fonte, veja a Consola:
+
+- `[CAPTURA] A fonte entregou N faixa(s) de audio.` — a fonte trouxe áudio. `N` é o número de faixas.
+- `[CAPTURA] A fonte nao entregou audio. A capturar o audio do sistema a parte...` — a fonte não trouxe áudio; a app vai tentar o loopback.
+- `[CAPTURA] Audio do sistema ligado em separado (<nome>).` — o loopback foi ligado e é essa a faixa usada no mixer. `<nome>` é o nome da faixa ou `loopback`.
+- `[CAPTURA] O Windows nao entregou audio do sistema. Verifique a saida de som e o modo exclusivo.` — o loopback falhou. Reveja os pontos 1 a 6.
+- `[CAPTURA] Nao foi possivel capturar o audio do sistema: <erro>` — mostra o erro do Windows.
+- `[CAPTURA] Usei o audio da propria fonte.` — o loopback separado falhou, mas a fonte tinha áudio.
+
+Com som a tocar, a barra **Jogo / sistema** em **Níveis e volumes** deve mexer. Se ficar a zero, confira primeiro o dispositivo predefinido e o modo exclusivo.
+
+## 13. Lista final
 
 1. A app abre e mostra **● PARADO**.
 2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA** e mostra o nome da janela ou do ecrã.
