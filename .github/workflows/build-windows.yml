@@ -106,6 +106,27 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path release-portable\win-unpacked -DestinationPath FB-Live-Streamer-Windows.zip -CompressionLevel Optimal
 
+      - name: Criar o instalador NSIS
+        shell: pwsh
+        run: |
+          npx electron-builder --win nsis --prepackaged release-portable\win-unpacked --config.directories.output=release-installer
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o instalador NSIS." }
+          if (-not (Test-Path "release-installer\FB-Live-Streamer-Setup.exe")) { throw "O instalador NSIS esta em falta." }
+          Get-Item "release-installer\FB-Live-Streamer-Setup.exe" | Select-Object Name, Length
+
+      - name: Criar o ficheiro de somas
+        shell: pwsh
+        run: |
+          $zip = (Get-Item "FB-Live-Streamer-Windows.zip").FullName
+          $setup = (Get-Item "release-installer\FB-Live-Streamer-Setup.exe").FullName
+          $lines = @(
+            "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  FB-Live-Streamer-Windows.zip"
+            "$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  FB-Live-Streamer-Setup.exe"
+          )
+          $path = Join-Path (Get-Location) "SHA256SUMS.txt"
+          [IO.File]::WriteAllText($path, ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
+          Get-Content SHA256SUMS.txt
+
       - name: Guardar o zip portatil
         uses: actions/upload-artifact@v4
         with:
@@ -114,14 +135,22 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publicar release portatil
+      - name: Publicar a release Windows
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "portable"
-          $titulo = "FB Live Streamer - portatil"
-          $notas = "Descarregue FB-Live-Streamer-Windows.zip, extraia e execute FB Live Streamer.exe. O zip inclui o FFmpeg. Commit: ${{ github.sha }}"
+          $titulo = "FB Live Streamer - Windows"
+          $notas = @"
+          FB Live Streamer para Windows.
+
+          - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
+          - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.
+          - SHA256SUMS.txt: somas SHA-256 dos dois downloads.
+
+          Os dois downloads incluem o FFmpeg. Commit: ${{ github.sha }}
+          "@
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
@@ -132,6 +161,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar a release." }
           }
 
-          gh release upload $tag FB-Live-Streamer-Windows.zip --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar o zip para a release." }
-          Write-Host "Release portatil atualizada."
+          gh release upload $tag FB-Live-Streamer-Windows.zip release-installer\FB-Live-Streamer-Setup.exe SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar os ficheiros para a release." }
+          Write-Host "Release Windows atualizada com zip, instalador e somas."
