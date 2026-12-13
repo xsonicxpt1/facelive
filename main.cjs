@@ -1,6 +1,7 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, safeStorage, session, shell } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
+const fs = require('node:fs');
 
 process.env.ELECTRON = '1';
 process.env.NODE_ENV = 'production';
@@ -61,6 +62,71 @@ async function listCaptureSources() {
     });
 }
 
+// Chaves da live (Stream Key e Access Token) ficam cifradas com o
+// armazenamento seguro do Windows (DPAPI), em userData/secrets.bin.
+function secretsFile() {
+  return path.join(app.getPath('userData'), 'secrets.bin');
+}
+
+function emptySecrets() {
+  return { stream_key: '', access_token: '' };
+}
+
+function readSecrets() {
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { ok: false, ...emptySecrets() };
+  }
+  let raw = '';
+  try {
+    raw = fs.readFileSync(secretsFile(), 'utf8').trim();
+  } catch {
+    return { ok: true, ...emptySecrets() };
+  }
+  if (!raw) {
+    return { ok: true, ...emptySecrets() };
+  }
+  try {
+    const json = safeStorage.decryptString(Buffer.from(raw, 'base64'));
+    const parsed = JSON.parse(json);
+    return {
+      ok: true,
+      stream_key: typeof parsed.stream_key === 'string' ? parsed.stream_key : '',
+      access_token: typeof parsed.access_token === 'string' ? parsed.access_token : '',
+    };
+  } catch {
+    // Ficheiro de outra conta ou de outra maquina: ignora, nao rebenta.
+    return { ok: true, ...emptySecrets() };
+  }
+}
+
+function writeSecrets(payload) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { ok: false };
+  }
+  const data = {
+    stream_key: typeof payload?.stream_key === 'string' ? payload.stream_key : '',
+    access_token: typeof payload?.access_token === 'string' ? payload.access_token : '',
+  };
+  try {
+    const encrypted = safeStorage.encryptString(JSON.stringify(data)).toString('base64');
+    const file = secretsFile();
+    const tmp = `${file}.tmp`;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, encrypted, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return { ok: true };
+  } catch (error) {
+    console.error('Falha ao guardar as chaves no armazenamento seguro.', error);
+    return { ok: false };
+  }
+}
+
+function registerSecretsIpc() {
+  ipcMain.handle('secrets:available', () => safeStorage.isEncryptionAvailable());
+  ipcMain.handle('secrets:load', () => readSecrets());
+  ipcMain.handle('secrets:save', (_event, payload) => writeSecrets(payload));
+}
+
 function registerCaptureIpc() {
   ipcMain.handle('desktop:list-sources', () => listCaptureSources());
 
@@ -82,6 +148,7 @@ async function start() {
   await app.whenReady();
 
   registerCaptureIpc();
+  registerSecretsIpc();
 
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(['media', 'camera', 'microphone', 'display-capture'].includes(permission));

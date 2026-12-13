@@ -60,6 +60,8 @@ export function TabAlerts({
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full">
       {/* Coluna esquerda: Graph API & tipos de alerta */}
       <div className="space-y-3">
+        {config.api_advanced ? (
+          <>
         <div>
           <label className="block text-sm font-bold text-white mb-1">
             Facebook Access Token
@@ -156,6 +158,40 @@ export function TabAlerts({
             <span className="text-sm text-white">Partilhas (Shares) e Gostos/Reações (Likes)</span>
           </label>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onChangeConfig('api_advanced', false)}
+          className="w-full py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+        >
+          Desligar API do Facebook (voltar ao modo Stream Key)
+        </button>
+          </>
+        ) : (
+          <div className="bg-[#15151b] rounded-xl p-4 border border-white/5 space-y-3">
+            <div className="text-sm font-bold text-white">Modo Stream Key (sem Access Token)</div>
+            <p className="text-xs text-[#d5d5dd] leading-relaxed">
+              Neste modo a app não usa a API do Facebook. Não precisa de Access Token, nem de Live
+              Video ID, nem de permissões da Meta.
+            </p>
+            <ol className="text-xs text-[#9a9aa5] leading-relaxed list-decimal pl-4 space-y-1">
+              <li>Crie a live no Live Producer do Facebook.</li>
+              <li>Copie a Stream Key.</li>
+              <li>Cole no separador Transmissão e clique em Iniciar Live.</li>
+            </ol>
+            <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+              Fica sem as estatísticas e sem os alertas automáticos de seguidores, estrelas e
+              partilhas. O alerta de teste (F11) continua a funcionar.
+            </p>
+            <button
+              type="button"
+              onClick={() => onChangeConfig('api_advanced', true)}
+              className="w-full py-2 px-3 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+            >
+              Ligar API do Facebook (com Access Token)
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Coluna direita: Som e teste */}
@@ -275,13 +311,22 @@ export function TabAlerts({
           <span>Testar Alerta  (F11)</span>
         </button>
 
-        <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
-          A monitorização usa a Graph API a cada 3 segundos e evita duplicados com IDs guardados em
-          memória. Stars e Apoiantes dependem das permissões do token; se a Meta recusar, o programa
-          deteta as estrelas nos comentários da live.
-        </p>
+        {config.api_advanced ? (
+          <>
+            <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+              A monitorização usa a Graph API a cada 3 segundos e evita duplicados com IDs guardados
+              em memória. Stars e Apoiantes dependem das permissões do token; se a Meta recusar, o
+              programa deteta as estrelas nos comentários da live.
+            </p>
 
-        <p className={`text-xs font-bold ${apiColor}`}>{apiText}</p>
+            <p className={`text-xs font-bold ${apiColor}`}>{apiText}</p>
+          </>
+        ) : (
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+            Modo Stream Key: sem monitorização da Graph API. O som e o banner continuam a
+            funcionar no alerta de teste.
+          </p>
+        )}
       </div>
     </div>
   );

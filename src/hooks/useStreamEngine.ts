@@ -7,6 +7,8 @@ import {
   MAX_GAIN,
   RESOLUTIONS,
   SELFTEST_SECONDS,
+  type AudioDiagnostic,
+  type AudioLevelStats,
   type LogLevel,
   type MediaDeviceOption,
   type ResolutionProfile,
@@ -16,6 +18,7 @@ import {
 } from '../types/streamer';
 import type { DesktopSource } from '../types/desktop';
 import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
+import { drawOverlayPreset } from '../utils/overlayPresets';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
 
 interface SourceChoice {
@@ -286,6 +289,20 @@ async function openLiveSender(
   return { push, stop };
 }
 
+// Leitura do nivel de um analisador do mixer (0 a 1). Devolve null quando
+// nao ha faixa ligada, para o painel mostrar 'sem leitura'.
+function peakOf(analyser: AnalyserNode | null, active: boolean): number | null {
+  if (!analyser || !active) return null;
+  const buf = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(buf);
+  let maxDev = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const dev = Math.abs((buf[i] - 128) / 128);
+    if (dev > maxDev) maxDev = dev;
+  }
+  return Math.min(1, maxDev);
+}
+
 export function useStreamEngine({
   getConfig,
   getAlertText,
@@ -367,6 +384,7 @@ export function useStreamEngine({
   const watchMicRef = useRef(new SilenceWatcher(LEVEL_SILENCE_SECONDS));
   const watchGameRef = useRef(new SilenceWatcher(LEVEL_SILENCE_GAME_SECONDS));
   const micMutedRef = useRef(false);
+  const gameOriginRef = useRef<'loopback' | 'fonte' | 'nenhuma'>('nenhuma');
   const runStateRef = useRef<StreamRunState>('stopped');
   const previewActiveRef = useRef(false);
   const alertSoundFileRef = useRef<File | null>(null);
@@ -805,6 +823,22 @@ export function useStreamEngine({
       ctx.restore();
     }
 
+    // 3b. Overlays da galeria (molduras, barras, relogio, cartoes).
+    // Ficam por baixo do banner de alerta.
+    const presets = Array.isArray(cfg.overlay_presets) ? cfg.overlay_presets : [];
+    for (const presetId of presets) {
+      try {
+        drawOverlayPreset(ctx, presetId, {
+          width: profile.width,
+          height: profile.height,
+          text: cfg.overlay_text || '',
+          color: cfg.overlay_color || '#2f6fed',
+        });
+      } catch {
+        // Um overlay com erro nao pode parar a composicao da cena.
+      }
+    }
+
     // 4. Alert Banner (wrapped cleanly inside canvas)
     const alertText = getAlertText().trim();
     if (alertText) {
@@ -1062,6 +1096,7 @@ export function useStreamEngine({
         ]);
 
         let gameAudioStream: MediaStream | null = null;
+        let gameOrigin: 'loopback' | 'fonte' | 'nenhuma' = 'nenhuma';
         if (audio) {
           const ownAudio = displayStream.getAudioTracks();
           if (ownAudio.length > 0) {
@@ -1074,11 +1109,16 @@ export function useStreamEngine({
           }
           // Pede sempre o loopback do ecra. Se falhar, usa o audio da fonte.
           gameAudioStream = await captureSystemAudioStream();
+          if (gameAudioStream) {
+            gameOrigin = 'loopback';
+          }
           if (!gameAudioStream && ownAudio.length > 0) {
             gameAudioStream = new MediaStream(ownAudio);
+            gameOrigin = 'fonte';
             onLog('[CAPTURA] Usei o audio da propria fonte.', 'info');
           }
         }
+        gameOriginRef.current = gameOrigin;
         connectGameAudioFromStream(gameAudioStream);
 
         const trackLabel = displayStream.getVideoTracks()[0]?.label || '';
@@ -1092,6 +1132,7 @@ export function useStreamEngine({
           if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
           screenStreamRef.current = null;
           stopSystemAudioStream();
+          gameOriginRef.current = 'nenhuma';
           connectGameAudioFromStream(null);
           onLog('[CAPTURA] Partilha de ecrã terminada.', 'info');
         });
@@ -1133,6 +1174,7 @@ export function useStreamEngine({
       screenVideoRef.current.srcObject = null;
     }
     stopWebcamStream();
+    gameOriginRef.current = 'nenhuma';
     connectGameAudioFromStream(null);
   }, [connectGameAudioFromStream, stopSystemAudioStream, stopWebcamStream]);
 
@@ -1849,18 +1891,6 @@ export function useStreamEngine({
 
   // Audio peak & silence polling (every 200ms)
   useEffect(() => {
-    const readPeak = (analyser: AnalyserNode | null, active: boolean): number | null => {
-      if (!analyser || !active) return null;
-      const buf = new Uint8Array(analyser.fftSize);
-      analyser.getByteTimeDomainData(buf);
-      let maxDev = 0;
-      for (let i = 0; i < buf.length; i++) {
-        const dev = Math.abs((buf[i] - 128) / 128);
-        if (dev > maxDev) maxDev = dev;
-      }
-      return Math.min(1, maxDev);
-    };
-
     const timer = window.setInterval(() => {
       const cfg = getConfig();
       const hasMic = Boolean(
@@ -1869,8 +1899,8 @@ export function useStreamEngine({
       );
       const hasGame = Boolean(gameSourceRef.current);
 
-      let pMic = readPeak(micAnalyserRef.current, hasMic);
-      let pGame = readPeak(gameAnalyserRef.current, hasGame);
+      let pMic = peakOf(micAnalyserRef.current, hasMic);
+      let pGame = peakOf(gameAnalyserRef.current, hasGame);
 
       if (pMic !== null) pMic = Math.min(1, pMic * clampGain(cfg.mic_volume));
       if (pGame !== null) pGame = Math.min(1, pGame * clampGain(cfg.game_volume));
@@ -1976,6 +2006,93 @@ export function useStreamEngine({
     };
   }, [releaseCaptureStreams, stopCompositorLoop]);
 
+  // Mede os niveis durante alguns segundos e junta os dados que explicam o
+  // caso em que o jogo fica sem som. O resultado vai para o painel e pode ser
+  // exportado para um ficheiro de texto.
+  const runAudioDiagnostic = useCallback(
+    async (seconds = 6): Promise<AudioDiagnostic> => {
+      const totalSeconds = Math.max(3, Math.min(15, Math.round(seconds)));
+      const totalMs = totalSeconds * 1000;
+      const cfg = getConfig();
+
+      let devices: MediaDeviceInfo[] = [];
+      try {
+        if (navigator.mediaDevices?.enumerateDevices) {
+          devices = await navigator.mediaDevices.enumerateDevices();
+        }
+      } catch {
+        devices = [];
+      }
+
+      const outputs = devices.filter((d) => d.kind === 'audiooutput');
+      const defaultOutput =
+        outputs.find((d) => d.deviceId === 'default')?.label || outputs[0]?.label || '';
+      const micDeviceLabel =
+        audioDevices.find((d) => d.deviceId === cfg.mic_device)?.label ||
+        devices.find((d) => d.deviceId === cfg.mic_device)?.label ||
+        'predefinido do Windows';
+
+      const micLive = Boolean(
+        micStreamRef.current &&
+          micStreamRef.current.getAudioTracks().some((t) => t.readyState === 'live'),
+      );
+      const loopbackTrack = systemAudioStreamRef.current?.getAudioTracks()[0] ?? null;
+      const loopbackLabel = loopbackTrack ? loopbackTrack.label || 'faixa de loopback' : '';
+      const screenLive = Boolean(
+        screenStreamRef.current &&
+          screenStreamRef.current.getVideoTracks().some((t) => t.readyState === 'live'),
+      );
+
+      const micSamples: number[] = [];
+      const gameSamples: number[] = [];
+      const started = Date.now();
+
+      while (Date.now() - started < totalMs) {
+        const pMic = peakOf(micAnalyserRef.current, micLive);
+        const pGame = peakOf(gameAnalyserRef.current, Boolean(gameSourceRef.current));
+        if (pMic !== null) micSamples.push(pMic);
+        if (pGame !== null) gameSamples.push(pGame);
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+
+      const toStats = (samples: number[]): AudioLevelStats => {
+        if (samples.length === 0) {
+          return { present: false, samples: 0, minPeak: 0, maxPeak: 0, avgPeak: 0 };
+        }
+        let sum = 0;
+        let min = samples[0];
+        let max = samples[0];
+        for (const value of samples) {
+          sum += value;
+          if (value < min) min = value;
+          if (value > max) max = value;
+        }
+        return {
+          present: true,
+          samples: samples.length,
+          minPeak: min,
+          maxPeak: max,
+          avgPeak: sum / samples.length,
+        };
+      };
+
+      return {
+        at: Date.now(),
+        measuredSeconds: totalSeconds,
+        defaultOutput,
+        micDeviceLabel,
+        micActive: micLive,
+        loopbackLabel,
+        gameOrigin: gameOriginRef.current,
+        screenActive: screenLive,
+        captureSource: screenStreamRef.current?.getVideoTracks()[0]?.label || '',
+        mic: toStats(micSamples),
+        game: toStats(gameSamples),
+      };
+    },
+    [audioDevices, getConfig],
+  );
+
   return {
     audioDevices,
     videoDevices,
@@ -1998,6 +2115,7 @@ export function useStreamEngine({
     micMuted,
     micPeak,
     gamePeak,
+    runAudioDiagnostic,
     micSilentWarn,
     gameSilentWarn,
     elapsedSeconds,

@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.1.3 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.0 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -10,7 +10,7 @@ O programa abre num painel local. Não precisa de Python nem de instalar bibliot
 - A release **portable** inclui o instalador NSIS e o zip portátil. Use um deles.
 - O FFmpeg vai dentro do zip portátil. Numa compilação local, instale o FFmpeg e deixe-o no `PATH`.
 - Uma webcam e um microfone, se quiser testar a cena completa.
-- Para os alertas: um Access Token e um Live Video ID do Facebook.
+- Uma **Stream Key** do Facebook Live Producer. O Access Token é opcional: só é preciso para criar a live e receber alertas pela API.
 
 ## 1. Abrir a app
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.1.3** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.0** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -52,20 +52,37 @@ Na primeira utilização, o Windows pode pedir permissão para a câmara e o mic
 
 ## 3. Separador Transmissão
 
-### Stream Key
+### Stream Key (modo predefinido, sem Access Token)
+
+A app arranca neste modo. Não precisa de Access Token, nem de Live Video ID, nem de permissões da Meta.
 
 - O campo **Stream Key do Facebook** aceita a chave do Live Producer.
 - Use o botão do olho para mostrar ou ocultar a chave.
-- **Guardar config** guarda a configuração no armazenamento local.
+- **Guardar config** guarda a configuração. No Windows, a Stream Key fica no armazenamento seguro do sistema, não no ficheiro de configuração.
 - **Recarregar** volta a ler a configuração guardada.
 
 A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona sem ela.
 
+1. Abra o **Facebook Live Producer** e crie uma live. Use a privacidade **Apenas eu** no primeiro teste.
+2. Copie a **Stream Key**.
+3. Cole no campo **Stream Key do Facebook** e clique em **Iniciar Live**.
+
+No modo Stream Key, o cartão **Live no Facebook** não mostra **Criar live**, **Estado** nem **Encerrar**, e não há alertas automáticos. O **Testar Alerta (F11)** continua a funcionar. No fim, termine também a live no Live Producer.
+
+### Ligar a API do Facebook (opcional)
+
+Só precisa disto para criar a live pela app, para ver o estado no Facebook ou para os alertas automáticos.
+
+1. Abra o separador **Alertas & API**. Aparece o cartão **Modo Stream Key (sem Access Token)**.
+2. Clique em **Ligar API do Facebook (com Access Token)**.
+3. Cole o **Access Token** com `publish_video` (perfil) ou com `pages_manage_posts` e `pages_read_engagement` (Página).
+4. Para voltar atrás, clique em **Desligar API do Facebook (voltar ao modo Stream Key)**.
+
 ### Criar a live no Facebook
 
-O programa pode criar a live pela Graph API e preencher a chave e o ID.
+Com a API ligada, o programa pode criar a live e preencher a chave e o ID.
 
-1. No separador **Alertas & API**, cole um **Access Token** com `publish_video` (perfil) ou com `pages_manage_posts` e `pages_read_engagement` (Página).
+1. Confirme que a API está ligada e que o **Access Token** está preenchido, como acima.
 2. Para uma Página, preencha o **Page ID** e use um token de Página. Para o perfil, deixe o Page ID vazio.
 3. No cartão **Live no Facebook**, escreva o **Título da live**.
 4. Clique em **Criar live**. A app preenche a **Stream Key** e o **Live Video ID** e mostra o estado.
@@ -89,7 +106,7 @@ Se o envio para o Facebook cair, a app mantém a cena e o áudio. O estado passa
 
 - A app faz 3 tentativas, com esperas de 2, 5 e 10 segundos antes de cada uma.
 - A ligação tem de aguentar 3 segundos para contar como reconectada.
-- Se as 3 tentativas falharem, a transmissão para. Se **Encerrar a live no Facebook ao parar** estiver marcado, a live também termina.
+- Se as 3 tentativas falharem, a transmissão para. Com a API ligada e **Encerrar a live no Facebook ao parar** marcado, a live também termina.
 - Quando a sessão termina, a monitorização da Graph API também para.
 - **Parar Live** durante a reconexão cancela as tentativas e encerra a live.
 
@@ -114,6 +131,33 @@ Se o envio para o Facebook cair, a app mantém a cena e o áudio. O estado passa
 - O botão com o ícone do caixote remove o overlay.
 - Escolha a posição. **Tamanho** e **Opacidade** mudam a imagem.
 - A posição **Ecrã Inteiro (Moldura)** usa a imagem como moldura.
+
+### Galeria de Overlays
+
+Os overlays da galeria são desenhados pelo programa. Não precisa de ficheiros. Aparecem na pré-visualização, na gravação e na live.
+
+1. No cartão **Galeria de Overlays**, clique no nome de um overlay para o ligar. O contador **ligados** sobe.
+2. Clique outra vez para o desligar. Pode ligar vários ao mesmo tempo.
+3. Escreva o **Texto dos overlays**. Exemplo: o nome do canal.
+4. Escolha a **Cor**. A cor aplica-se às molduras e às barras.
+5. **Limpar todos** desliga a galeria inteira.
+
+A lista tem 13 overlays:
+
+- **Moldura Neon**, **Moldura Clássica**, **Cantos de Mira**: molduras à volta do ecrã.
+- **Barra de Título**: barra no canto inferior esquerdo com o texto.
+- **Rodapé de Legendas**: faixa escura no fundo com o texto centrado.
+- **Ticker no Topo** e **Cabeçalho no Topo**: faixas no topo com o texto.
+- **Marca de Água**: texto discreto no canto inferior direito.
+- **Relógio**: hora atual no canto superior direito.
+- **Contagem Inicial**: aviso no topo, com um ponto da cor escolhida.
+- **Cartão Fora de Ecrã**: ecrã escurecido com o aviso **Volto já** ao centro.
+- **Vinheta**: escurece as bordas da imagem.
+- **Scanlines**: linhas finas, estilo retro.
+
+O overlay PNG do cartão **Overlay na Cena** é independente e pode ficar ligado ao mesmo tempo.
+
+**Esperado:** os overlays escolhidos aparecem por cima do jogo na pré-visualização. O banner de alerta fica sempre por cima de tudo.
 
 ### Ficheiro de gravação
 
@@ -142,7 +186,7 @@ Na live, o servidor usa o codificador escolhido. Se o hardware não o suportar, 
 2. Escolha o ecrã ou a janela, se o programa pedir.
 3. Veja a cena no painel.
 
-A pré-visualização mostra a mesma composição da gravação: jogo, webcam, overlay e banner de alerta. Também capta o áudio do sistema. Esse áudio não é reproduzido na saída de som; o envio para o Facebook só começa com **Iniciar Live**.
+A pré-visualização mostra a mesma composição da gravação: jogo, webcam, overlay PNG, overlays da galeria e banner de alerta. Também capta o áudio do sistema. Esse áudio não é reproduzido na saída de som; o envio para o Facebook só começa com **Iniciar Live**.
 
 - **Trocar Ecrã** escolhe outra fonte.
 - **Testar Alerta (F11)** mostra o banner de teste.
@@ -179,14 +223,17 @@ O ficheiro abre no VLC ou no navegador. Este teste não precisa de Stream Key ne
 
 ## 7. Separador Alertas & API
 
-1. Cole o **Facebook Access Token**. Use o olho para o mostrar ou ocultar.
-2. O **Live Video ID** é preenchido ao criar a live. Também pode colá-lo à mão.
-3. O **Page ID (opcional)** pode ficar vazio. O programa tenta detetá-lo.
-4. Escolha os **Tipos de alerta**: seguidores, apoiantes, estrelas, partilhas e reações.
-5. Em **Som do alerta**, use **Escolher .mp3/.wav**, **Ouvir** e **Repor padrão**.
-6. Marque **Reproduzir som nos alertas**.
-7. Escolha a **Posição no vídeo** e a **Cor da borda do banner**.
-8. Clique em **Testar Alerta (F11)**.
+O separador abre no cartão **Modo Stream Key (sem Access Token)**. Neste modo não há campos de token nem monitorização da Graph API.
+
+1. Para usar a API, clique em **Ligar API do Facebook (com Access Token)**.
+2. Cole o **Facebook Access Token**. Use o olho para o mostrar ou ocultar.
+3. O **Live Video ID** é preenchido ao criar a live. Também pode colá-lo à mão.
+4. O **Page ID (opcional)** pode ficar vazio. O programa tenta detetá-lo.
+5. Escolha os **Tipos de alerta**: seguidores, apoiantes, estrelas, partilhas e reações.
+6. Em **Som do alerta**, use **Escolher .mp3/.wav**, **Ouvir** e **Repor padrão**.
+7. Marque **Reproduzir som nos alertas**.
+8. Escolha a **Posição no vídeo** e a **Cor da borda do banner**.
+9. Clique em **Testar Alerta (F11)**.
 
 **Esperado:** o banner aparece durante 5 segundos e a consola mostra `[ALERTA] ...`. O som toca se **Reproduzir som nos alertas** estiver marcado.
 
@@ -197,7 +244,9 @@ A linha de estado da API muda entre:
 - `API: OK — última leitura há X s.`
 - `API: token inválido ou expirado. ...`
 
-A monitorização começa com **Iniciar Live** e para com **Parar Live**. Com o token e o Live Video ID preenchidos, consulta a Graph API a cada 3 segundos.
+O som e o botão **Testar Alerta (F11)** funcionam nos dois modos.
+
+A monitorização começa com **Iniciar Live** e para com **Parar Live**, e só corre com a API ligada. Com o token e o Live Video ID preenchidos, consulta a Graph API a cada 3 segundos.
 
 Permissões do token: `publish_video` para o perfil; `pages_manage_posts` e `pages_read_engagement` para uma Página; `pages_read_user_content` e `read_insights` para os alertas.
 
@@ -207,12 +256,14 @@ O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg convert
 
 ### Criar a live pelo programa
 
-1. Configure o token e o Page ID no separador **Alertas & API**.
+Esta opção precisa da API ligada.
+
+1. No separador **Alertas & API**, clique em **Ligar API do Facebook (com Access Token)**. Configure o token e o Page ID.
 2. No cartão **Live no Facebook**, escreva o título e clique em **Criar live**.
 3. Confirme que a app preenche a **Stream Key** e o **Live Video ID** e mostra o estado.
 4. Clique em **Iniciar Live**. No fim, **Parar Live** encerra a live no Facebook se a opção estiver marcada.
 
-### Criar a live manualmente (alternativa)
+### Criar a live manualmente (modo Stream Key, predefinido)
 
 1. Abra o Facebook Live Producer e crie uma live.
 2. Use a privacidade **Apenas eu** no primeiro teste.
@@ -271,10 +322,13 @@ Os atalhos só funcionam com a janela focada.
 - **O jogo não aparece na lista:** abra o jogo antes de escolher a fonte e clique em **Atualizar**. Se continuar, use **Ecrãs**.
 - **Sem áudio do jogo:** repita a partilha e marque **Incluir áudio do sistema (jogo)**.
 - **Microfone sem som:** confirme o dispositivo, o volume e se o botão mostra **Mutar Microfone**.
+- **Não encontro o campo do Access Token:** a app está no modo Stream Key. No separador **Alertas & API**, clique em **Ligar API do Facebook (com Access Token)**.
 - **API com token inválido:** gere um token novo no Graph API Explorer.
 - **Aviso do SmartScreen:** use **Mais informações > Executar mesmo assim**.
 - **A live não aparece no Facebook:** confirme a Stream Key e veja as linhas `[FFMPEG]` na consola.
 - **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
+- **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
+- **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
 - **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
 
 ## 12. Áudio do Windows
@@ -306,10 +360,12 @@ Com som a tocar, a barra **Jogo / sistema** em **Níveis e volumes** deve mexer.
 1. A app abre e mostra **● PARADO**.
 2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA** e mostra o nome da janela ou do ecrã.
 3. A pré-visualização mostra jogo, webcam e overlay.
-4. **Testar tudo (10 s)** termina com `Tudo pronto: ...`.
-5. **Gravar** cria um `.webm` que abre no VLC.
-6. **F10** muda o rodapé entre **MIC: ATIVO** e **MIC: MUTADO**.
-7. **F11** mostra o banner e toca o som, se estiver ligado.
-8. **Guardar config** e **Recarregar** mantêm os valores.
-9. **Iniciar Live** mostra **● EM DIRETO** e o preview do Facebook recebe a cena.
-10. **Parar Live** volta a **● PARADO**.
+4. A **Galeria de Overlays** liga vários overlays ao mesmo tempo e o texto e a cor são respeitados.
+5. **Testar tudo (10 s)** termina com `Tudo pronto: ...`.
+6. **Gravar** cria um `.webm` que abre no VLC.
+7. **F10** muda o rodapé entre **MIC: ATIVO** e **MIC: MUTADO**.
+8. **F11** mostra o banner e toca o som, se estiver ligado.
+9. **Guardar config** e **Recarregar** mantêm os valores, incluindo os overlays da galeria.
+10. O separador **Alertas & API** abre no cartão **Modo Stream Key (sem Access Token)**. **Ligar API do Facebook** mostra o campo do token e **Desligar API do Facebook** volta ao modo Stream Key.
+11. **Iniciar Live** mostra **● EM DIRETO** e o preview do Facebook recebe a cena com os overlays.
+12. **Parar Live** volta a **● PARADO**.

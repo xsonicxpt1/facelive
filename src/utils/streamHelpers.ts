@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   DEFAULT_ALERT_SOUND_LABEL,
   DEFAULT_CONFIG,
   DEFAULT_ENCODER,
@@ -20,11 +21,14 @@ import {
   WEBCAM_POSITIONS,
   ALERT_POSITIONS,
   type AlertPosition,
+  type AudioDiagnostic,
+  type AudioLevelStats,
   type OverlayPosition,
   type StreamStats,
   type StreamerConfig,
   type WebcamPosition,
 } from '../types/streamer';
+import { isOverlayPresetId } from './overlayPresets';
 
 const STORAGE_KEY = 'fblive_streamer_config_v1';
 
@@ -73,6 +77,14 @@ export function loadConfig(): StreamerConfig {
     base.webcam_scale = clampRange(base.webcam_scale, 0.12, 0.45, 0.25);
     base.overlay_scale = clampRange(base.overlay_scale, 0.08, 1.0, 0.25);
     base.overlay_opacity = clampRange(base.overlay_opacity, 0.1, 1.0, 1.0);
+    base.overlay_presets = Array.isArray(base.overlay_presets)
+      ? base.overlay_presets.filter(isOverlayPresetId)
+      : [];
+    base.overlay_text = typeof base.overlay_text === 'string' ? base.overlay_text.slice(0, 80) : '';
+    base.overlay_color = /^#[0-9a-fA-F]{6}$/.test(String(base.overlay_color))
+      ? base.overlay_color
+      : '#2f6fed';
+    base.api_advanced = Boolean(base.api_advanced);
     if (!base.alert_sound) {
       base.alert_sound = DEFAULT_ALERT_SOUND_LABEL;
     }
@@ -89,9 +101,14 @@ export function loadConfig(): StreamerConfig {
   return base;
 }
 
-export function saveConfig(cfg: StreamerConfig): boolean {
+// Por omissao a Stream Key e o Access Token nao vao para o armazenamento
+// local: ficam no armazenamento seguro do Windows (utils/secureStore.ts).
+export function saveConfig(cfg: StreamerConfig, includeSecrets = false): boolean {
+  const data: StreamerConfig = includeSecrets
+    ? cfg
+    : { ...cfg, stream_key: '', access_token: '' };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     return true;
   } catch {
     return false;
@@ -244,6 +261,73 @@ export class SilenceWatcher {
     }
     return false;
   }
+}
+
+function dbText(peak: number): string {
+  return `${(audioLevelDb(peak) ?? LEVEL_DB_FLOOR).toFixed(0)} dB`;
+}
+
+function levelLine(label: string, stats: AudioLevelStats): string {
+  if (!stats.present) {
+    return `${label}: sem leitura`;
+  }
+  return `${label}: min ${dbText(stats.minPeak)}, medio ${dbText(stats.avgPeak)}, max ${dbText(
+    stats.maxPeak,
+  )} (${stats.samples} leituras)`;
+}
+
+// Lista de avisos do diagnostico de audio. Vazia quer dizer que esta tudo bem.
+export function audioDiagnosticWarnings(diag: AudioDiagnostic): string[] {
+  const warnings: string[] = [];
+
+  if (!diag.micActive) {
+    warnings.push('Microfone sem captura ativa.');
+  }
+  if (!diag.loopbackLabel) {
+    warnings.push('Sem faixa de loopback: o Windows nao entregou o audio do sistema.');
+  }
+  if (diag.gameOrigin === 'nenhuma' && diag.screenActive) {
+    warnings.push('A captura esta ativa mas nao ha audio do jogo no mixer.');
+  }
+  if (diag.game.present && diag.game.maxPeak < LEVEL_SILENCE_PEAK) {
+    warnings.push(
+      `O audio do jogo ficou abaixo de ${dbText(LEVEL_SILENCE_PEAK)} em toda a medicao.`,
+    );
+  }
+  if (!diag.screenActive) {
+    warnings.push('Sem captura de ecra ativa: ligue a fonte e repita a medicao.');
+  }
+
+  return warnings;
+}
+
+// Texto do diagnostico de audio. Tambem serve para o ficheiro exportado.
+export function formatAudioDiagnostic(diag: AudioDiagnostic): string {
+  const warnings = audioDiagnosticWarnings(diag);
+
+  const lines = [
+    'FB Live Streamer - Diagnostico de audio',
+    `Versao: ${APP_VERSION}`,
+    `Data: ${new Date(diag.at).toLocaleString('pt-PT')}`,
+    `Duracao da medicao: ${diag.measuredSeconds} s`,
+    '',
+    'DISPOSITIVOS',
+    `Saida predefinida do Windows: ${diag.defaultOutput || 'nao visivel para a app'}`,
+    `Microfone: ${diag.micDeviceLabel} (${diag.micActive ? 'a captar' : 'sem captura'})`,
+    `Faixa de loopback: ${diag.loopbackLabel || 'sem faixa'}`,
+    `Origem do audio do jogo: ${diag.gameOrigin}`,
+    `Fonte na cena: ${diag.screenActive ? diag.captureSource || 'ecra / janela' : 'sem captura'}`,
+    '',
+    'NIVEIS (ja com o volume do mixer)',
+    levelLine('Microfone', diag.mic),
+    levelLine('Jogo / sistema', diag.game),
+    '',
+    warnings.length > 0 ? 'AVISOS' : 'AVISOS: nenhum',
+    ...warnings.map((w) => `- ${w}`),
+    '',
+    `Resultado: ${warnings.length > 0 ? 'ATENCAO' : 'OK'}`,
+  ];
+  return lines.join('\n');
 }
 
 export function nowTimeLabel(): string {

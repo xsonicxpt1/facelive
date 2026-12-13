@@ -1,5 +1,7 @@
+import type { OverlayPresetId } from '../utils/overlayPresets';
+
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.1.3';
+export const APP_VERSION = '1.2.0';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
@@ -86,10 +88,17 @@ export interface StreamerConfig {
   overlay_position: OverlayPosition;
   overlay_scale: number;
   overlay_opacity: number;
+  // Overlays da galeria: desenhados na cena pelo programa, sem ficheiros.
+  overlay_presets: OverlayPresetId[];
+  overlay_text: string;
+  overlay_color: string;
   resolution: string;
   encoder: string;
   output_mode: 'live' | 'file';
   output_file: string;
+  // Modo avancado: liga a API do Facebook (Access Token). Desligado por
+  // omissao, porque a app funciona so com a Stream Key.
+  api_advanced: boolean;
   access_token: string;
   live_video_id: string;
   page_id: string;
@@ -127,10 +136,14 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   overlay_position: DEFAULT_OVERLAY_POSITION,
   overlay_scale: 0.25,
   overlay_opacity: 1.0,
+  overlay_presets: [],
+  overlay_text: '',
+  overlay_color: '#2f6fed',
   resolution: DEFAULT_RESOLUTION,
   encoder: DEFAULT_ENCODER,
   output_mode: 'live',
   output_file: 'teste_stream.webm',
+  api_advanced: false,
   access_token: '',
   live_video_id: '',
   page_id: '',
@@ -178,3 +191,27 @@ export interface ApiMonitorStatus {
 }
 
 export type AppTab = 'stream' | 'preview' | 'alerts' | 'console';
+
+export interface AudioLevelStats {
+  present: boolean;
+  samples: number;
+  minPeak: number;
+  maxPeak: number;
+  avgPeak: number;
+}
+
+// Resultado do diagnostico de audio. Mostra a saida predefinida, a faixa de
+// loopback e os niveis medidos, para apanhar cedo o jogo sem som.
+export interface AudioDiagnostic {
+  at: number;
+  measuredSeconds: number;
+  defaultOutput: string;
+  micDeviceLabel: string;
+  micActive: boolean;
+  loopbackLabel: string;
+  gameOrigin: 'loopback' | 'fonte' | 'nenhuma';
+  screenActive: boolean;
+  captureSource: string;
+  mic: AudioLevelStats;
+  game: AudioLevelStats;
+}

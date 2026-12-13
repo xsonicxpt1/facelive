@@ -14,6 +14,10 @@ import {
   Monitor,
   Image as ImageIcon,
   Trash2,
+  Volume2,
+  Download,
+  Check,
+  Plus,
 } from 'lucide-react';
 import {
   ENCODERS,
@@ -21,13 +25,20 @@ import {
   OVERLAY_POSITIONS,
   RESOLUTIONS,
   WEBCAM_POSITIONS,
+  type AudioDiagnostic,
   type MediaDeviceOption,
   type OverlayPosition,
   type StreamRunState,
   type StreamerConfig,
   type WebcamPosition,
 } from '../types/streamer';
-import { audioLevelPercent, formatLevelText } from '../utils/streamHelpers';
+import { OVERLAY_PRESETS, type OverlayPresetId } from '../utils/overlayPresets';
+import {
+  audioDiagnosticWarnings,
+  audioLevelPercent,
+  formatAudioDiagnostic,
+  formatLevelText,
+} from '../utils/streamHelpers';
 
 interface TabStreamProps {
   config: StreamerConfig;
@@ -59,6 +70,7 @@ interface TabStreamProps {
   micSilentWarn: boolean;
   gameSilentWarn: boolean;
   onVolumeChange: (channel: 'mic' | 'jogo', val: number) => void;
+  onRunAudioDiagnostic: () => Promise<AudioDiagnostic>;
   webcamPhotoUrl: string | null;
   encoderInUse: string;
   facebookStatusLabel: string;
@@ -100,6 +112,7 @@ export function TabStream({
   micSilentWarn,
   gameSilentWarn,
   onVolumeChange,
+  onRunAudioDiagnostic,
   webcamPhotoUrl,
   encoderInUse,
   facebookStatusLabel,
@@ -111,7 +124,54 @@ export function TabStream({
   onRefreshFacebookStatus,
 }: TabStreamProps) {
   const [showKey, setShowKey] = useState(false);
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diag, setDiag] = useState<AudioDiagnostic | null>(null);
+  const [diagError, setDiagError] = useState('');
   const overlayInputRef = useRef<HTMLInputElement | null>(null);
+
+  const diagText = diag ? formatAudioDiagnostic(diag) : '';
+  const diagWarnings = diag ? audioDiagnosticWarnings(diag).length : 0;
+
+  const handleRunDiagnostic = async () => {
+    if (diagRunning) return;
+    setDiagRunning(true);
+    setDiagError('');
+    try {
+      setDiag(await onRunAudioDiagnostic());
+    } catch (err) {
+      setDiagError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDiagRunning(false);
+    }
+  };
+
+  // Exporta o diagnostico como ficheiro de texto, para guardar ou enviar.
+  const handleExportDiagnostic = () => {
+    if (!diag) return;
+    const stamp = new Date(diag.at).toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const blob = new Blob([formatAudioDiagnostic(diag)], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `diagnostico-audio-${stamp}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Liga ou desliga um overlay da galeria. Varios podem estar ligados.
+  const togglePreset = (id: OverlayPresetId) => {
+    const on = config.overlay_presets.includes(id);
+    onChangeConfig(
+      'overlay_presets',
+      on
+        ? config.overlay_presets.filter((presetId) => presetId !== id)
+        : [...config.overlay_presets, id],
+    );
+  };
 
   const isRunning = runState !== 'stopped';
   const controlsDisabled = isRunning || selftestRunning || busy;
@@ -204,6 +264,7 @@ export function TabStream({
             className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
           />
 
+          {config.api_advanced && (
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -240,6 +301,7 @@ export function TabStream({
               </button>
             )}
           </div>
+          )}
 
           {facebookPermalink && (
             <a
@@ -261,6 +323,7 @@ export function TabStream({
             </div>
           )}
 
+          {config.api_advanced && (
           <div className="space-y-1">
             <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
               <input
@@ -281,16 +344,26 @@ export function TabStream({
               Encerrar a live no Facebook ao parar
             </label>
           </div>
+          )}
 
-          {!config.access_token.trim() && (
-            <p className="text-[11px] text-[#ffb02e]">
-              Configure o Access Token em <strong>Alertas & API</strong>.
+          {config.api_advanced ? (
+            <>
+              {!config.access_token.trim() && (
+                <p className="text-[11px] text-[#ffb02e]">
+                  Configure o Access Token em <strong>Alertas & API</strong>.
+                </p>
+              )}
+              <p className="text-[11px] text-[#8a8a95] leading-relaxed">
+                Página: preencha o Page ID e use um token de Página. Perfil: deixe o Page ID vazio.
+                A Stream Key é preenchida ao criar a live.
+              </p>
+            </>
+          ) : (
+            <p className="text-[11px] text-[#8a8a95] leading-relaxed">
+              Modo Stream Key: sem Access Token. Crie a live no Live Producer do Facebook, cole a
+              Stream Key no topo deste separador e clique em Iniciar Live.
             </p>
           )}
-          <p className="text-[11px] text-[#8a8a95] leading-relaxed">
-            Página: preencha o Page ID e use um token de Página. Perfil: deixe o Page ID vazio.
-            A Stream Key é preenchida ao criar a live.
-          </p>
         </div>
 
         {/* Fonte de Ecrã / Jogo */}
@@ -562,6 +635,76 @@ export function TabStream({
                   onChange={(e) => onChangeConfig('overlay_opacity', parseFloat(e.target.value))}
                   className="w-full accent-[#2f6fed] h-1.5 cursor-pointer"
                 />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Galeria de Overlays (desenhados na cena) */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">Galeria de Overlays</span>
+            <span className="text-xs font-bold text-[#8a8a95]">
+              {config.overlay_presets.length} ligados
+            </span>
+          </div>
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+            Toque para ligar. Pode ligar vários ao mesmo tempo. Aparecem na pré-visualização, na
+            gravação e na live.
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
+            {OVERLAY_PRESETS.map((preset) => {
+              const on = config.overlay_presets.includes(preset.id);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => togglePreset(preset.id)}
+                  title={preset.hint}
+                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-semibold text-left transition-colors cursor-pointer ${
+                    on
+                      ? 'bg-[#2f6fed] border-[#2f6fed] text-white'
+                      : 'bg-[#25252e] border-white/10 text-[#d5d5dd] hover:bg-[#2d2d38]'
+                  }`}
+                >
+                  {on ? <Check className="w-3 h-3 shrink-0" /> : <Plus className="w-3 h-3 shrink-0" />}
+                  <span className="truncate">{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {config.overlay_presets.length > 0 && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={config.overlay_text}
+                maxLength={80}
+                onChange={(e) => onChangeConfig('overlay_text', e.target.value)}
+                placeholder="Texto dos overlays (ex: nome do canal)"
+                className="w-full bg-[#25252e] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+              />
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[#9a9aa5]">Cor</span>
+                {['#2f6fed', '#8a4bf0', '#1f9d55', '#e63946', '#ffb02e', '#ffffff'].map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => onChangeConfig('overlay_color', hex)}
+                    aria-label={`Cor ${hex}`}
+                    className={`w-5 h-5 rounded-md cursor-pointer border-2 transition-transform ${
+                      config.overlay_color === hex ? 'border-white scale-110' : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig('overlay_presets', [])}
+                  className="ml-auto text-[11px] text-[#9a9aa5] hover:text-white underline cursor-pointer"
+                >
+                  Limpar todos
+                </button>
               </div>
             </div>
           )}
@@ -856,6 +999,61 @@ export function TabStream({
               <p className="text-[11px] text-[#ffb02e] font-medium">
                 {silenceWarnings.join('    ')}
               </p>
+            )}
+          </div>
+
+          {/* Diagnóstico de áudio */}
+          <div className="bg-[#15151b] rounded-xl p-4 border border-white/5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-white">Diagnóstico de áudio</span>
+              {diag && (
+                <span
+                  className={`text-[11px] font-bold ${
+                    diagWarnings === 0 ? 'text-[#38d17a]' : 'text-[#ffb02e]'
+                  }`}
+                >
+                  {diagWarnings === 0 ? 'OK' : 'ATENÇÃO'}
+                </span>
+              )}
+            </div>
+
+            <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+              Mostra o dispositivo predefinido, a faixa de loopback e os níveis medidos em 6 s.
+              Serve para apanhar o jogo sem som antes de entrar em direto.
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRunDiagnostic()}
+                disabled={diagRunning}
+                className="py-2 px-3 bg-[#2f6fed] hover:bg-[#3a7bf0] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Volume2 className="w-4 h-4" />
+                {diagRunning ? 'A medir 6 s...' : 'Diagnóstico de áudio'}
+              </button>
+              {diag && (
+                <button
+                  type="button"
+                  onClick={handleExportDiagnostic}
+                  className="py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  Exportar resultado
+                </button>
+              )}
+            </div>
+
+            {diagError && (
+              <p className="text-[11px] text-[#ff9a9a]">
+                Não foi possível medir o áudio: {diagError}
+              </p>
+            )}
+
+            {diag && (
+              <pre className="max-h-56 overflow-auto rounded-md bg-[#0d0d12] border border-white/5 p-2 text-[10px] leading-relaxed text-[#c9c9d3] whitespace-pre-wrap break-words">
+                {diagText}
+              </pre>
             )}
           </div>
         </div>

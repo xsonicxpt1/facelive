@@ -21,6 +21,13 @@ import {
   type StreamerConfig,
 } from './types/streamer';
 import { describeUpload, loadConfig, nowTimeLabel, saveConfig } from './utils/streamHelpers';
+import {
+  hasSecrets,
+  loadSecrets,
+  saveSecrets,
+  secretsOf,
+  secureStoreKind,
+} from './utils/secureStore';
 
 export default function App() {
   const [config, setConfig] = useState<StreamerConfig>(() => loadConfig());
@@ -162,7 +169,7 @@ export default function App() {
     onSessionStoppedRef.current = (wasLive) => {
       if (!wasLive) return;
       graphMonitor.stop();
-      if (!configRef.current.auto_end_live) return;
+      if (!configRef.current.auto_end_live || !configRef.current.api_advanced) return;
       void facebook.endLive(true);
     };
   }, [facebook.endLive, graphMonitor.stop]);
@@ -222,41 +229,134 @@ export default function App() {
     [appendLog, engine, handleChangeConfig],
   );
 
+  // Le a Stream Key e o Access Token do armazenamento seguro do Windows.
+  // Se ainda estiverem no armazenamento local, passa-as para la e limpa a
+  // copia antiga.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const kind = await secureStoreKind();
+      if (cancelled) return;
+      if (kind !== 'secure') {
+        appendLog(
+          '[CONFIG] Armazenamento seguro do Windows indisponivel: as chaves ficam no armazenamento local do navegador.',
+          'warning',
+        );
+        return;
+      }
+
+      const stored = await loadSecrets();
+      if (cancelled) return;
+      const current = configRef.current;
+
+      if (hasSecrets(stored)) {
+        const next = {
+          ...current,
+          stream_key: stored?.stream_key ?? '',
+          access_token: stored?.access_token ?? '',
+        };
+        configRef.current = next;
+        setConfig(next);
+        appendLog(
+          '[CONFIG] Stream Key e Access Token lidos do armazenamento seguro do Windows.',
+          'info',
+        );
+        // Remove uma eventual copia antiga do armazenamento local.
+        saveConfig(next);
+        return;
+      }
+
+      if (hasSecrets(secretsOf(current))) {
+        const ok = await saveSecrets(secretsOf(current));
+        if (cancelled) return;
+        if (ok) {
+          saveConfig(configRef.current);
+          appendLog(
+            '[CONFIG] Stream Key e Access Token movidos do armazenamento local para o armazenamento seguro do Windows.',
+            'info',
+          );
+        } else {
+          appendLog(
+            '[CONFIG] Nao foi possivel mover as chaves para o armazenamento seguro do Windows.',
+            'error',
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [appendLog]);
+
   const handleSaveConfig = useCallback(() => {
-    const ok = saveConfig(configRef.current);
-    if (ok) {
-      appendLog('[CONFIG] Configuração guardada no armazenamento local do navegador.', 'info');
-      setFooterText('Configuração guardada.');
-    } else {
-      const slim = {
-        ...configRef.current,
-        overlay_data_url: '',
-        alert_sound_data_url: '',
-      };
-      if (saveConfig(slim)) {
+    void (async () => {
+      const cfg = configRef.current;
+      const kind = await secureStoreKind();
+      const useSecure = kind === 'secure';
+
+      if (!saveConfig(cfg, !useSecure)) {
+        const slim = {
+          ...cfg,
+          overlay_data_url: '',
+          alert_sound_data_url: '',
+        };
+        if (!saveConfig(slim, !useSecure)) {
+          appendLog('[CONFIG] Falha ao guardar a configuração.', 'error');
+          return;
+        }
         appendLog(
           '[CONFIG] Configuração guardada (os ficheiros pesados ficam ativos apenas nesta sessão).',
           'warning',
         );
         setFooterText('Configuração guardada (ficheiros grandes ativos nesta sessão).');
       } else {
-        appendLog('[CONFIG] Falha ao guardar a configuração.', 'error');
+        appendLog('[CONFIG] Configuração guardada.', 'info');
+        setFooterText('Configuração guardada.');
       }
-    }
+
+      if (!useSecure) {
+        appendLog(
+          '[CONFIG] Sem armazenamento seguro do Windows: as chaves ficam no armazenamento local do navegador.',
+          'warning',
+        );
+        return;
+      }
+      if (await saveSecrets(secretsOf(cfg))) {
+        appendLog(
+          '[CONFIG] Stream Key e Access Token guardados no armazenamento seguro do Windows.',
+          'info',
+        );
+        setFooterText('Configuração guardada (chaves no armazenamento seguro do Windows).');
+      } else {
+        appendLog(
+          '[CONFIG] Nao foi possivel guardar as chaves no armazenamento seguro do Windows.',
+          'error',
+        );
+      }
+    })();
   }, [appendLog]);
 
   const handleReloadConfig = useCallback(() => {
-    const reloaded = loadConfig();
-    configRef.current = reloaded;
-    setConfig(reloaded);
-    appendLog('[CONFIG] Configuração recarregada.', 'info');
-    setFooterText('Configuração recarregada.');
+    void (async () => {
+      const reloaded = loadConfig();
+      if ((await secureStoreKind()) === 'secure') {
+        const stored = await loadSecrets();
+        if (stored) {
+          reloaded.stream_key = stored.stream_key;
+          reloaded.access_token = stored.access_token;
+        }
+      }
+      configRef.current = reloaded;
+      setConfig(reloaded);
+      appendLog('[CONFIG] Configuração recarregada.', 'info');
+      setFooterText('Configuração recarregada.');
+    })();
   }, [appendLog]);
 
   const handleStartLive = useCallback(async () => {
     if (engine.runState !== 'stopped') return;
 
-    if (configRef.current.auto_create_live) {
+    if (configRef.current.auto_create_live && configRef.current.api_advanced) {
       const liveOk = await facebook.ensureLive();
       if (!liveOk) {
         setFooterText('⚠ Não foi possível criar a live no Facebook. Veja o cartão Live no Facebook.');
@@ -266,7 +366,7 @@ export default function App() {
 
     const ok = await engine.startRecordingOrLive(false);
     if (ok) {
-      graphMonitor.start();
+      if (configRef.current.api_advanced) graphMonitor.start();
     } else if (configRef.current.auto_end_live) {
       void facebook.endLive(true);
     }
@@ -429,6 +529,7 @@ export default function App() {
             micSilentWarn={engine.micSilentWarn}
             gameSilentWarn={engine.gameSilentWarn}
             onVolumeChange={engine.setMixerVolume}
+            onRunAudioDiagnostic={engine.runAudioDiagnostic}
             webcamPhotoUrl={engine.webcamPhotoUrl}
             encoderInUse={engine.encoderInUse}
             facebookStatusLabel={facebook.statusLabel}

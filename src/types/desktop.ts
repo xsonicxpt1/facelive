@@ -12,8 +12,20 @@ export interface DesktopApi {
   requestSystemAudio: () => Promise<boolean>;
 }
 
+export interface SecretPair {
+  stream_key: string;
+  access_token: string;
+}
+
+export interface SecretStoreApi {
+  isAvailable: () => Promise<boolean>;
+  load: () => Promise<{ ok: boolean } & SecretPair>;
+  save: (payload: SecretPair) => Promise<{ ok: boolean }>;
+}
+
 declare global {
   interface Window {
     desktop?: DesktopApi;
+    secrets?: SecretStoreApi;
   }
 }

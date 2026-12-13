@@ -7,3 +7,15 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('desktop:select-source', String(id), Boolean(withAudio)),
   requestSystemAudio: () => ipcRenderer.invoke('desktop:system-audio'),
 });
+
+// Chaves da live no armazenamento seguro do Windows. O renderer so recebe
+// texto simples quando o sistema consegue cifrar.
+contextBridge.exposeInMainWorld('secrets', {
+  isAvailable: () => ipcRenderer.invoke('secrets:available'),
+  load: () => ipcRenderer.invoke('secrets:load'),
+  save: (payload) =>
+    ipcRenderer.invoke('secrets:save', {
+      stream_key: String(payload?.stream_key ?? ''),
+      access_token: String(payload?.access_token ?? ''),
+    }),
+});
