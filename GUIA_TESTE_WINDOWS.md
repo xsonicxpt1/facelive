@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.1 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.2 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.1** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.2** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 

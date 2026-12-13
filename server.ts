@@ -96,10 +96,21 @@ function buildLiveArgs(
   profile: { fps: number; bitrate: number; gop: number },
   codec: string,
 ): string[] {
-  const args = ['-hide_banner', '-loglevel', 'warning', '-fflags', '+genpts', '-i', 'pipe:0'];
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'warning',
+    '-fflags',
+    '+genpts',
+    '-i',
+    'pipe:0',
+    '-max_muxing_queue_size',
+    '1024',
+  ];
 
   if (codec === 'h264_nvenc') {
-    args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq');
+    // Preset rapido e sem atraso: mais fluido em jogos.
+    args.push('-c:v', 'h264_nvenc', '-preset', 'p2', '-tune', 'll');
   } else if (codec === 'h264_amf') {
     args.push('-c:v', 'h264_amf', '-quality', 'speed');
   } else {
@@ -120,13 +131,16 @@ function buildLiveArgs(
     '-c:a',
     'aac',
     '-b:a',
-    '128k',
+    '160k',
     '-ar',
-    '44100',
+    '48000',
     '-ac',
     '2',
     '-f',
     'flv',
+    // Envia cada bloco logo que fica pronto, em vez de juntar em memoria.
+    '-flush_packets',
+    '1',
     '-flvflags',
     'no_duration_filesize',
     `${RTMPS_BASE}/${key}`,
@@ -418,6 +432,8 @@ async function createAppServer(): Promise<void> {
       encoder: codec,
       fallback: codec !== requested,
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
+      // Endereco RTMPS usado. A Stream Key vai depois dele.
+      server: RTMPS_BASE,
     });
 
     const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec), { windowsHide: true });
@@ -980,7 +996,7 @@ async function createAppServer(): Promise<void> {
 
     parts.push('-filter_complex', `"${filters.join(';')}"`, '-map', '[vout]');
     parts.push('-c:v', codec, '-b:v', `${profile.bitrate}k`, '-g', String(profile.gop), '-pix_fmt', 'yuv420p');
-    parts.push('-c:a', 'aac', '-b:a', '128k', '-ar', '44100');
+    parts.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
 
     if (outputMode === 'file') {
       parts.push('-f', 'matroska', `"${outputFile}"`);

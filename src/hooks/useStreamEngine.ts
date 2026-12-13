@@ -58,6 +58,9 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+// Som enviado do painel para o servidor: 160 kbps Opus, estereo.
+const AUDIO_BITRATE = 160_000;
+
 interface LiveSenderCallbacks {
   onLog: (message: string, level?: LogLevel) => void;
   onStarted: (encoder: string) => void;
@@ -192,6 +195,7 @@ async function openLiveSender(
             ok?: boolean;
             encoder?: string;
             fallback?: boolean;
+            server?: string;
             level?: string;
             message?: string;
             error?: string;
@@ -203,6 +207,7 @@ async function openLiveSender(
           }
           if (event.type === 'starting') {
             const encoder = event.encoder || cfg.encoder;
+            callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
             callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
             if (event.fallback) {
               callbacks.onLog(
@@ -434,7 +439,8 @@ export function useStreamEngine({
       const Ctx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new Ctx({ sampleRate: 44100 });
+      // 48 kHz: e a taxa do Windows e do Opus. Evita reamostrar o som duas vezes.
+      const ctx = new Ctx({ sampleRate: 48000 });
       const micGain = ctx.createGain();
       const gameGain = ctx.createGain();
       const micAnalyser = ctx.createAnalyser();
@@ -1275,9 +1281,12 @@ export function useStreamEngine({
   const startRecorder = useCallback(
     (stream: MediaStream, sender: LiveSender | null, profile: ResolutionProfile): MediaRecorder => {
       const mimeType = recorderMimeRef.current;
+      // Opus com mais margem do que o predefinido do navegador. Assim a
+      // passagem para AAC no servidor perde menos qualidade.
       const recorder = new MediaRecorder(stream, {
         ...(mimeType ? { mimeType } : {}),
         videoBitsPerSecond: profile.bitrate * 1000,
+        audioBitsPerSecond: AUDIO_BITRATE,
       });
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (ev) => {
@@ -1289,7 +1298,8 @@ export function useStreamEngine({
           recordedChunksRef.current.push(ev.data);
         }
       };
-      recorder.start(500);
+      // Blocos de 250 ms: o FFmpeg recebe o video mais repartido, sem rajadas.
+      recorder.start(250);
       return recorder;
     },
     [],
@@ -1544,9 +1554,11 @@ export function useStreamEngine({
         }
         const combined = new MediaStream(tracks);
 
+        // VP8 primeiro: gasta bem menos CPU do que VP9 no painel. O servidor
+        // volta a codificar para H.264, por isso o ganho de VP9 perde-se.
         const mimeCandidates = [
-          'video/webm;codecs=vp9,opus',
           'video/webm;codecs=vp8,opus',
+          'video/webm;codecs=vp9,opus',
           'video/webm',
           'video/mp4',
         ];
@@ -1555,6 +1567,10 @@ export function useStreamEngine({
         recordedBytesWindowRef.current = 0;
         combinedStreamRef.current = combined;
         recorderMimeRef.current = mimeType;
+        onLog(
+          `[LIVE] Codec do painel: ${mimeType || 'predefinido do navegador'}.`,
+          'info',
+        );
 
         let liveSender: LiveSender | null = null;
         if (!fileMode) {
