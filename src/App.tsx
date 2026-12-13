@@ -21,6 +21,7 @@ import {
   type StreamerConfig,
 } from './types/streamer';
 import { describeUpload, loadConfig, nowTimeLabel, saveConfig } from './utils/streamHelpers';
+import type { OverlayPresetId } from './utils/overlayPresets';
 import {
   hasSecrets,
   loadSecrets,
@@ -173,6 +174,22 @@ export default function App() {
       void facebook.endLive(true);
     };
   }, [facebook.endLive, graphMonitor.stop]);
+
+  // Liga ou desliga um overlay da galeria. Le sempre a lista mais recente,
+  // para que varios cliques seguidos nao percam selecoes.
+  const handleToggleOverlayPreset = useCallback((id: OverlayPresetId) => {
+    setConfig((prev) => {
+      const on = prev.overlay_presets.includes(id);
+      const next = {
+        ...prev,
+        overlay_presets: on
+          ? prev.overlay_presets.filter((presetId) => presetId !== id)
+          : [...prev.overlay_presets, id],
+      };
+      configRef.current = next;
+      return next;
+    });
+  }, []);
 
   const handleOverlayFilePicked = useCallback(
     (file: File | null) => {
@@ -513,6 +530,7 @@ export default function App() {
             screenActive={engine.screenActive}
             screenSourceName={engine.screenSourceName}
             onOverlayFilePicked={handleOverlayFilePicked}
+            onToggleOverlayPreset={handleToggleOverlayPreset}
             runState={engine.runState}
             busy={engine.busy || facebook.busy === 'create' || facebook.busy === 'end'}
             selftestRunning={engine.selftestRunning}

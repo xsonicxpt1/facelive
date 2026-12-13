@@ -54,6 +54,7 @@ interface TabStreamProps {
   screenActive: boolean;
   screenSourceName: string;
   onOverlayFilePicked: (file: File | null) => void;
+  onToggleOverlayPreset: (id: OverlayPresetId) => void;
   runState: StreamRunState;
   busy: boolean;
   selftestRunning: boolean;
@@ -96,6 +97,7 @@ export function TabStream({
   screenActive,
   screenSourceName,
   onOverlayFilePicked,
+  onToggleOverlayPreset,
   runState,
   busy,
   selftestRunning,
@@ -160,17 +162,6 @@ export function TabStream({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  };
-
-  // Liga ou desliga um overlay da galeria. Varios podem estar ligados.
-  const togglePreset = (id: OverlayPresetId) => {
-    const on = config.overlay_presets.includes(id);
-    onChangeConfig(
-      'overlay_presets',
-      on
-        ? config.overlay_presets.filter((presetId) => presetId !== id)
-        : [...config.overlay_presets, id],
-    );
   };
 
   const isRunning = runState !== 'stopped';
@@ -323,31 +314,29 @@ export function TabStream({
             </div>
           )}
 
-          {config.api_advanced && (
-          <div className="space-y-1">
-            <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={config.auto_create_live}
-                onChange={(e) => onChangeConfig('auto_create_live', e.target.checked)}
-                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
-              />
-              Criar automaticamente ao iniciar
-            </label>
-            <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={config.auto_end_live}
-                onChange={(e) => onChangeConfig('auto_end_live', e.target.checked)}
-                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
-              />
-              Encerrar a live no Facebook ao parar
-            </label>
-          </div>
-          )}
-
           {config.api_advanced ? (
             <>
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={config.auto_create_live}
+                    onChange={(e) => onChangeConfig('auto_create_live', e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+                  />
+                  Criar automaticamente ao iniciar
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={config.auto_end_live}
+                    onChange={(e) => onChangeConfig('auto_end_live', e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+                  />
+                  Encerrar a live no Facebook ao parar
+                </label>
+              </div>
+
               {!config.access_token.trim() && (
                 <p className="text-[11px] text-[#ffb02e]">
                   Configure o Access Token em <strong>Alertas & API</strong>.
@@ -659,8 +648,7 @@ export function TabStream({
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => togglePreset(preset.id)}
-                  title={preset.hint}
+                  onClick={() => onToggleOverlayPreset(preset.id)}
                   className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-semibold text-left transition-colors cursor-pointer ${
                     on
                       ? 'bg-[#2f6fed] border-[#2f6fed] text-white'

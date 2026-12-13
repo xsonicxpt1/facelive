@@ -3,25 +3,27 @@
 // gravar ou enviar para o Facebook.
 
 export const OVERLAY_PRESETS = [
-  { id: 'moldura-neon', name: 'Moldura Neon', hint: 'Moldura com brilho à volta do ecrã' },
-  { id: 'moldura-classica', name: 'Moldura Clássica', hint: 'Moldura branca fina e dupla' },
-  { id: 'moldura-cantos', name: 'Cantos de Mira', hint: 'Quatro cantos, estilo mira de jogo' },
-  { id: 'barra-titulo', name: 'Barra de Título', hint: 'Barra no canto inferior esquerdo com o título' },
-  { id: 'rodape-legendas', name: 'Rodapé de Legendas', hint: 'Faixa escura no fundo com texto centrado' },
-  { id: 'ticker-topo', name: 'Ticker no Topo', hint: 'Faixa no topo com texto em destaque' },
-  { id: 'cabecalho-topo', name: 'Cabeçalho no Topo', hint: 'Barra no topo com o nome do canal' },
-  { id: 'marca-agua', name: 'Marca de Água', hint: 'Texto discreto no canto inferior direito' },
-  { id: 'relogio', name: 'Relógio', hint: 'Hora atual no canto superior direito' },
-  { id: 'contagem', name: 'Contagem Inicial', hint: 'Aviso no topo: a live vai começar' },
-  { id: 'cartao-pausa', name: 'Cartão Fora de Ecrã', hint: 'Ecrã escurecido com aviso ao centro' },
-  { id: 'vinheta', name: 'Vinheta', hint: 'Escurece as bordas da imagem' },
-  { id: 'scanlines', name: 'Scanlines', hint: 'Linhas finas, estilo retro' },
+  { id: 'moldura-neon', name: 'Moldura Neon' },
+  { id: 'moldura-classica', name: 'Moldura Clássica' },
+  { id: 'moldura-cantos', name: 'Cantos de Mira' },
+  { id: 'barra-titulo', name: 'Barra de Título' },
+  { id: 'rodape-legendas', name: 'Rodapé de Legendas' },
+  { id: 'ticker-topo', name: 'Ticker no Topo' },
+  { id: 'cabecalho-topo', name: 'Cabeçalho no Topo' },
+  { id: 'marca-agua', name: 'Marca de Água' },
+  { id: 'relogio', name: 'Relógio' },
+  { id: 'contagem', name: 'Contagem Inicial' },
+  { id: 'cartao-pausa', name: 'Cartão Fora de Ecrã' },
+  { id: 'vinheta', name: 'Vinheta' },
+  { id: 'scanlines', name: 'Scanlines' },
 ] as const;
 
 export type OverlayPresetId = (typeof OVERLAY_PRESETS)[number]['id'];
 
+const IDS = new Set<string>(OVERLAY_PRESETS.map((preset) => preset.id));
+
 export function isOverlayPresetId(value: unknown): value is OverlayPresetId {
-  return OVERLAY_PRESETS.some((preset) => preset.id === value);
+  return typeof value === 'string' && IDS.has(value);
 }
 
 export interface OverlayDrawOptions {
@@ -30,6 +32,12 @@ export interface OverlayDrawOptions {
   text: string;
   color: string;
 }
+
+const NOME_PADRAO = 'FB Live Streamer';
+const TITULO_PADRAO = 'Transmissão de jogos';
+
+const FUNDO = 'rgba(13, 13, 18, 0.82)';
+const BRANCO = '#ffffff';
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -53,6 +61,29 @@ function roundRect(
   ctx.closePath();
 }
 
+// Caixa arredondada: fundo, e borda opcional.
+function caixa(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  raio: number,
+  cor: string,
+  traco: number,
+  fundo: string = FUNDO,
+): void {
+  ctx.fillStyle = fundo;
+  roundRect(ctx, x, y, w, h, raio);
+  ctx.fill();
+  if (traco > 0) {
+    ctx.strokeStyle = cor;
+    ctx.lineWidth = traco;
+    roundRect(ctx, x, y, w, h, raio);
+    ctx.stroke();
+  }
+}
+
 // Texto de uma linha, encolhido se nao couber na largura pedida.
 function drawFitText(
   ctx: CanvasRenderingContext2D,
@@ -74,11 +105,31 @@ function drawFitText(
   ctx.fillText(text, x, y, maxWidth);
 }
 
-function clockText(): string {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+// Moldura com dois traços. O primeiro e o mais forte.
+function moldura(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  pad: number,
+  traco: number,
+  cor: string,
+  raio: number,
+  brilho: boolean,
+): void {
+  const lw = Math.max(2, traco);
+  ctx.strokeStyle = cor;
+  ctx.lineWidth = lw;
+  if (brilho) {
+    ctx.shadowColor = cor;
+    ctx.shadowBlur = w * 0.02;
+  }
+  roundRect(ctx, pad, pad, w - pad * 2, h - pad * 2, raio);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = Math.max(1, lw / 2);
+  roundRect(ctx, pad * 2, pad * 2, w - pad * 4, h - pad * 4, raio * 0.8);
+  ctx.stroke();
 }
 
 // Desenha um overlay da galeria. Cada overlay e independente: podem estar
@@ -96,48 +147,27 @@ export function drawOverlayPreset(
   ctx.save();
   switch (id) {
     case 'moldura-neon': {
-      const pad = w * 0.012;
-      const lw = Math.max(2, w * 0.0045);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = lw;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = w * 0.02;
-      roundRect(ctx, pad, pad, w - pad * 2, h - pad * 2, w * 0.012);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = Math.max(1, lw / 2);
-      roundRect(ctx, pad * 2, pad * 2, w - pad * 4, h - pad * 4, w * 0.01);
-      ctx.stroke();
+      moldura(ctx, w, h, w * 0.012, w * 0.0045, color, w * 0.012, true);
       break;
     }
 
     case 'moldura-classica': {
-      const pad = w * 0.01;
-      ctx.strokeStyle = '#ffffff';
-      ctx.globalAlpha = 0.9;
-      ctx.lineWidth = Math.max(3, w * 0.003);
-      ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
-      ctx.globalAlpha = 0.45;
-      ctx.lineWidth = Math.max(1, w * 0.001);
-      ctx.strokeRect(pad * 1.8, pad * 1.8, w - pad * 3.6, h - pad * 3.6);
+      moldura(ctx, w, h, w * 0.01, w * 0.003, BRANCO, 0, false);
       break;
     }
 
     case 'moldura-cantos': {
       const pad = w * 0.02;
       const len = w * 0.09;
-      const lw = Math.max(3, w * 0.006);
       ctx.strokeStyle = color;
-      ctx.lineWidth = lw;
-      ctx.lineCap = 'butt';
-      const corners: Array<[number, number, number, number]> = [
+      ctx.lineWidth = Math.max(3, w * 0.006);
+      const cantos: Array<[number, number, number, number]> = [
         [pad, pad, 1, 1],
         [w - pad, pad, -1, 1],
         [pad, h - pad, 1, -1],
         [w - pad, h - pad, -1, -1],
       ];
-      for (const [x, y, dx, dy] of corners) {
+      for (const [x, y, dx, dy] of cantos) {
         ctx.beginPath();
         ctx.moveTo(x + dx * len, y);
         ctx.lineTo(x, y);
@@ -148,17 +178,22 @@ export function drawOverlayPreset(
     }
 
     case 'barra-titulo': {
-      const bw = Math.min(w * 0.55, w * 0.9);
+      const bw = w * 0.55;
       const bh = h * 0.11;
       const x = w * 0.06;
       const y = h - bh - h * 0.09;
-      ctx.fillStyle = 'rgba(13, 13, 18, 0.82)';
-      roundRect(ctx, x, y, bw, bh, w * 0.006);
-      ctx.fill();
+      caixa(ctx, x, y, bw, bh, w * 0.006, color, 0);
       ctx.fillStyle = color;
       ctx.fillRect(x, y, Math.max(4, w * 0.008), bh);
-      ctx.fillStyle = '#ffffff';
-      drawFitText(ctx, text || 'Transmissão de jogos', x + w * 0.028, y + bh / 2, bw - w * 0.05, h * 0.045);
+      ctx.fillStyle = BRANCO;
+      drawFitText(
+        ctx,
+        text || TITULO_PADRAO,
+        x + w * 0.028,
+        y + bh / 2,
+        bw - w * 0.05,
+        h * 0.045,
+      );
       break;
     }
 
@@ -168,8 +203,8 @@ export function drawOverlayPreset(
       ctx.fillRect(0, h - bh, w, bh);
       ctx.fillStyle = color;
       ctx.fillRect(0, h - bh, w, Math.max(3, h * 0.004));
-      ctx.fillStyle = '#ffffff';
-      drawFitText(ctx, text || 'Transmissão de jogos', w / 2, h - bh / 2, w - w * 0.1, h * 0.05, 'center');
+      ctx.fillStyle = BRANCO;
+      drawFitText(ctx, text || TITULO_PADRAO, w / 2, h - bh / 2, w * 0.9, h * 0.05, 'center');
       break;
     }
 
@@ -179,8 +214,16 @@ export function drawOverlayPreset(
       ctx.fillRect(0, 0, w, bh);
       ctx.fillStyle = color;
       ctx.fillRect(0, bh - Math.max(3, h * 0.006), w, Math.max(3, h * 0.006));
-      ctx.fillStyle = '#ffffff';
-      drawFitText(ctx, text || 'FB Live Streamer', w / 2, bh / 2 - h * 0.003, w - w * 0.08, h * 0.035, 'center');
+      ctx.fillStyle = BRANCO;
+      drawFitText(
+        ctx,
+        text || NOME_PADRAO,
+        w / 2,
+        bh / 2 - h * 0.003,
+        w * 0.92,
+        h * 0.035,
+        'center',
+      );
       break;
     }
 
@@ -194,8 +237,8 @@ export function drawOverlayPreset(
       ctx.fillStyle = color;
       roundRect(ctx, w * 0.03, bh * 0.3, Math.max(6, w * 0.01), bh * 0.45, w * 0.004);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      drawFitText(ctx, text || 'FB Live Streamer', w * 0.055, bh * 0.52, w * 0.8, h * 0.045);
+      ctx.fillStyle = BRANCO;
+      drawFitText(ctx, text || NOME_PADRAO, w * 0.055, bh * 0.52, w * 0.8, h * 0.045);
       break;
     }
 
@@ -203,25 +246,22 @@ export function drawOverlayPreset(
       ctx.globalAlpha = 0.8;
       ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
       ctx.shadowBlur = w * 0.008;
-      ctx.fillStyle = '#ffffff';
-      drawFitText(ctx, text || 'FB Live Streamer', w - w * 0.04, h - h * 0.06, w * 0.6, h * 0.035, 'right');
+      ctx.fillStyle = BRANCO;
+      drawFitText(ctx, text || NOME_PADRAO, w * 0.96, h * 0.94, w * 0.6, h * 0.035, 'right');
       break;
     }
 
     case 'relogio': {
-      const label = clockText();
+      const data = new Date();
+      const label = `${String(data.getHours()).padStart(2, '0')}:${String(
+        data.getMinutes(),
+      ).padStart(2, '0')}`;
       const bw = w * 0.13;
       const bh = h * 0.07;
       const x = w - bw - w * 0.03;
       const y = h * 0.03;
-      ctx.fillStyle = 'rgba(13, 13, 18, 0.78)';
-      roundRect(ctx, x, y, bw, bh, bh * 0.4);
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(2, h * 0.003);
-      roundRect(ctx, x, y, bw, bh, bh * 0.4);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
+      caixa(ctx, x, y, bw, bh, bh * 0.4, color, Math.max(2, h * 0.003), 'rgba(13, 13, 18, 0.78)');
+      ctx.fillStyle = BRANCO;
       drawFitText(ctx, label, x + bw / 2, y + bh / 2, bw - w * 0.02, h * 0.038, 'center');
       break;
     }
@@ -233,18 +273,12 @@ export function drawOverlayPreset(
       const bh = h * 0.075;
       const x = (w - bw) / 2;
       const y = h * 0.045;
-      ctx.fillStyle = 'rgba(13, 13, 18, 0.82)';
-      roundRect(ctx, x, y, bw, bh, bh / 2);
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(2, h * 0.004);
-      roundRect(ctx, x, y, bw, bh, bh / 2);
-      ctx.stroke();
+      caixa(ctx, x, y, bw, bh, bh / 2, color, Math.max(2, h * 0.004));
       ctx.beginPath();
       ctx.arc(x + bh * 0.55, y + bh / 2, bh * 0.16, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = BRANCO;
       drawFitText(ctx, label, x + bw / 2 + bh * 0.25, y + bh / 2, bw - bh * 1.1, h * 0.032, 'center');
       break;
     }
@@ -252,18 +286,12 @@ export function drawOverlayPreset(
     case 'cartao-pausa': {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
       ctx.fillRect(0, 0, w, h);
-      const bw = Math.min(w * 0.62, w * 0.9);
+      const bw = w * 0.62;
       const bh = h * 0.3;
       const x = (w - bw) / 2;
       const y = (h - bh) / 2;
-      ctx.fillStyle = 'rgba(17, 17, 22, 0.94)';
-      roundRect(ctx, x, y, bw, bh, w * 0.012);
-      ctx.fill();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(3, w * 0.004);
-      roundRect(ctx, x, y, bw, bh, w * 0.012);
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
+      caixa(ctx, x, y, bw, bh, w * 0.012, color, Math.max(3, w * 0.004), 'rgba(17, 17, 22, 0.94)');
+      ctx.fillStyle = BRANCO;
       drawFitText(ctx, 'Volto já', w / 2, y + bh * 0.38, bw - w * 0.06, h * 0.07, 'center');
       ctx.fillStyle = '#c9c9d3';
       drawFitText(ctx, text || 'Pausa curta', w / 2, y + bh * 0.7, bw - w * 0.08, h * 0.035, 'center');
@@ -294,9 +322,6 @@ export function drawOverlayPreset(
       }
       break;
     }
-
-    default:
-      break;
   }
   ctx.restore();
 }

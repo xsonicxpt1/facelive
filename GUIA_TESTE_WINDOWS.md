@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.0 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.1 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.0** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.1** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -295,6 +295,7 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - **FFmpeg nao encontrado:** use o zip portátil mais recente. O FFmpeg vai em `resources\ffmpeg.exe`.
 - **Connection refused / timeout:** confirme a internet. O Facebook usa a porta 443.
 - **Codificador falhou:** escolha **CPU (libx264)** e tente outra vez.
+- **"Nao foi possivel falar com o servidor local" ou "nao abriu o envio em 25 s":** feche e abra a app. Se voltar, veja a consola: a linha `[LIVE] Envio recusado antes de comecar` mostra o motivo real. O antivirus pode bloquear o FFmpeg; exclua a pasta da app da verificação.
 - A latência normal é de 3 a 10 segundos.
 
 ## 9. Separador Consola/Logs

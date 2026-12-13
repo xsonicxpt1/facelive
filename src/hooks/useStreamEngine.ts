@@ -144,9 +144,21 @@ async function openLiveSender(
       duplex: 'half',
       signal: abort.signal,
     } as RequestInit);
-  } catch {
+  } catch (err) {
     window.clearTimeout(responseTimer);
-    throw new Error('O servidor local nao respondeu ao envio RTMPS. Verifique o FFmpeg e a consola.');
+    const cortado = abort.signal.aborted;
+    const detalhe = err instanceof Error ? err.message : String(err);
+    callbacks.onLog(
+      `[LIVE] Envio recusado antes de comecar: ${
+        cortado ? 'o servidor local nao respondeu em 25 s' : detalhe
+      }`,
+      'error',
+    );
+    throw new Error(
+      cortado
+        ? 'O servidor local nao abriu o envio em 25 s. O FFmpeg pode estar bloqueado pelo antivirus ou ocupado.'
+        : 'Nao foi possivel falar com o servidor local. Feche e abra a app e tente outra vez.',
+    );
   }
   window.clearTimeout(responseTimer);
 

@@ -151,6 +151,7 @@ jobs:
           - API do Facebook opcional: botao Ligar API so quando for preciso criar a live ou receber alertas.
           - Stream Key e Access Token guardados no armazenamento seguro do Windows.
           - Diagnostico de audio com exportacao, para apanhar o jogo sem som.
+          - Cliques seguidos na galeria de overlays contam sempre: da para ligar varios de uma vez.
           - Cabecalho com a versao e o botao Ver release.
           - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
           - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.
