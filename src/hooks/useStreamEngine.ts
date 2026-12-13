@@ -1004,6 +1004,10 @@ export function useStreamEngine({
 
         if (!keptScreen) {
           await selectScreenSource(true);
+        } else if (!fileMode && keptScreen.getAudioTracks().length === 0) {
+          // A pré-visualização capta o ecrã sem áudio. Numa live, pede outra
+          // partilha para incluir o áudio do jogo.
+          await selectScreenSource(true);
         } else {
           connectGameAudioFromStream(keptScreen);
         }
