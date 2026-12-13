@@ -28,6 +28,7 @@ interface UseStreamEngineOptions {
   onLog: (message: string, level?: LogLevel) => void;
   onFooter: (text: string) => void;
   onEnvProblems: (problems: string[]) => void;
+  onSessionStopped?: (wasLive: boolean) => void;
 }
 
 function drawRoundedRectPath(
@@ -105,6 +106,9 @@ async function openLiveSender(
   });
 
   let response: Response;
+  // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
+  // pode demorar com o corpo em streaming. Nao deixa o painel preso.
+  const responseTimer = window.setTimeout(() => abort.abort(), 25000);
   try {
     response = await fetch(`/api/live/stream?${query.toString()}`, {
       method: 'POST',
@@ -114,8 +118,10 @@ async function openLiveSender(
       signal: abort.signal,
     } as RequestInit);
   } catch {
-    throw new Error('Nao foi possivel ligar ao servidor local para o envio RTMPS.');
+    window.clearTimeout(responseTimer);
+    throw new Error('O servidor local nao respondeu ao envio RTMPS. Verifique o FFmpeg e a consola.');
   }
+  window.clearTimeout(responseTimer);
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -261,6 +267,7 @@ export function useStreamEngine({
   onLog,
   onFooter,
   onEnvProblems,
+  onSessionStopped,
 }: UseStreamEngineOptions) {
   const [audioDevices, setAudioDevices] = useState<MediaDeviceOption[]>([]);
   const [videoDevices, setVideoDevices] = useState<MediaDeviceOption[]>([]);
@@ -1344,7 +1351,15 @@ export function useStreamEngine({
     watchGameRef.current.reset();
     setBusy(false);
     stoppingRef.current = false;
-  }, [getConfig, onFooter, onLog, releaseCaptureStreams, stopCompositorLoop]);
+    onSessionStopped?.(!wasRecording);
+  }, [
+    getConfig,
+    onFooter,
+    onLog,
+    onSessionStopped,
+    releaseCaptureStreams,
+    stopCompositorLoop,
+  ]);
 
   useEffect(() => {
     stopSessionRef.current = stopRecordingOrLive;

@@ -76,6 +76,13 @@ export function loadConfig(): StreamerConfig {
     if (!base.alert_sound) {
       base.alert_sound = DEFAULT_ALERT_SOUND_LABEL;
     }
+    // v21.0 e antigas ja nao sao a versao atual da Graph API.
+    if (!base.graph_version || /^v2[0-4]\.0$/.test(base.graph_version)) {
+      base.graph_version = 'v27.0';
+    }
+    if (!base.live_title) {
+      base.live_title = 'Transmissão de jogos';
+    }
   } catch {
     return base;
   }

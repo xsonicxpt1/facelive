@@ -5,6 +5,7 @@ import { TabAlerts } from './components/TabAlerts';
 import { TabConsole } from './components/TabConsole';
 import { TabPreview } from './components/TabPreview';
 import { TabStream } from './components/TabStream';
+import { useFacebookLive } from './hooks/useFacebookLive';
 import { useGraphMonitor } from './hooks/useGraphMonitor';
 import { useStreamEngine } from './hooks/useStreamEngine';
 import {
@@ -42,6 +43,10 @@ export default function App() {
 
   const getConfig = useCallback(() => configRef.current, []);
   const getAlertText = useCallback(() => toastTextRef.current, []);
+  const onSessionStoppedRef = useRef<(wasLive: boolean) => void>(() => {});
+  const handleSessionStopped = useCallback((wasLive: boolean) => {
+    onSessionStoppedRef.current(wasLive);
+  }, []);
 
   const appendLog = useCallback((message: string, level: LogLevel = 'info') => {
     setLogs((prev) => {
@@ -64,6 +69,7 @@ export default function App() {
     onLog: appendLog,
     onFooter: setFooterText,
     onEnvProblems: setEnvProblems,
+    onSessionStopped: handleSessionStopped,
   });
 
   const triggerAlert = useCallback(
@@ -134,6 +140,30 @@ export default function App() {
     },
     [],
   );
+
+  const applyConfigPatch = useCallback((patch: Partial<StreamerConfig>) => {
+    setConfig((prev) => {
+      const next = { ...prev, ...patch };
+      configRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const facebook = useFacebookLive({
+    getConfig,
+    applyConfig: applyConfigPatch,
+    onLog: appendLog,
+    onFooter: setFooterText,
+  });
+
+  // Quando a sessao termina (normal ou por erro), encerra a live no Facebook.
+  useEffect(() => {
+    onSessionStoppedRef.current = (wasLive) => {
+      if (!wasLive) return;
+      if (!configRef.current.auto_end_live) return;
+      void facebook.endLive(true);
+    };
+  }, [facebook.endLive]);
 
   const handleOverlayFilePicked = useCallback(
     (file: File | null) => {
@@ -222,11 +252,35 @@ export default function App() {
   }, [appendLog]);
 
   const handleStartLive = useCallback(async () => {
+    if (engine.runState !== 'stopped') return;
+
+    if (configRef.current.auto_create_live) {
+      const liveOk = await facebook.ensureLive();
+      if (!liveOk) {
+        setFooterText('⚠ Não foi possível criar a live no Facebook. Veja a consola.');
+        return;
+      }
+    }
+
     const ok = await engine.startRecordingOrLive(false);
     if (ok) {
       graphMonitor.start();
+    } else if (configRef.current.auto_end_live) {
+      void facebook.endLive(true);
     }
-  }, [engine, graphMonitor]);
+  }, [engine, facebook, graphMonitor]);
+
+  const handleCreateFacebookLive = useCallback(async () => {
+    await facebook.createLive();
+  }, [facebook]);
+
+  const handleEndFacebookLive = useCallback(async () => {
+    await facebook.endLive();
+  }, [facebook]);
+
+  const handleRefreshFacebookStatus = useCallback(async () => {
+    await facebook.refreshStatus(true);
+  }, [facebook]);
 
   const handleStartRecord = useCallback(async () => {
     await engine.startRecordingOrLive(true);
@@ -358,7 +412,7 @@ export default function App() {
             screenSourceName={engine.screenSourceName}
             onOverlayFilePicked={handleOverlayFilePicked}
             runState={engine.runState}
-            busy={engine.busy}
+            busy={engine.busy || facebook.busy === 'create' || facebook.busy === 'end'}
             selftestRunning={engine.selftestRunning}
             uploadTesting={uploadTesting}
             onStartLive={() => void handleStartLive()}
@@ -375,6 +429,13 @@ export default function App() {
             onVolumeChange={engine.setMixerVolume}
             webcamPhotoUrl={engine.webcamPhotoUrl}
             encoderInUse={engine.encoderInUse}
+            facebookStatusLabel={facebook.statusLabel}
+            facebookPermalink={facebook.permalinkUrl}
+            facebookBusy={facebook.busy}
+            facebookError={facebook.error}
+            onCreateFacebookLive={() => void handleCreateFacebookLive()}
+            onEndFacebookLive={() => void handleEndFacebookLive()}
+            onRefreshFacebookStatus={() => void handleRefreshFacebookStatus()}
           />
         )}
 

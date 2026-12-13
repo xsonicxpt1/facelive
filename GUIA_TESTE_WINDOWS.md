@@ -55,6 +55,19 @@ Na primeira utilização, o Windows pode pedir permissão para a câmara e o mic
 
 A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona sem ela.
 
+### Criar a live no Facebook
+
+O programa pode criar a live pela Graph API e preencher a chave e o ID.
+
+1. No separador **Alertas & API**, cole um **Access Token** com `publish_video` (perfil) ou com `pages_manage_posts` e `pages_read_engagement` (Página).
+2. Para uma Página, preencha o **Page ID** e use um token de Página. Para o perfil, deixe o Page ID vazio.
+3. No cartão **Live no Facebook**, escreva o **Título da live**.
+4. Clique em **Criar live**. A app preenche a **Stream Key** e o **Live Video ID** e mostra o estado.
+5. Marque **Criar automaticamente ao iniciar** para criar a live ao clicar em **Iniciar Live**.
+6. Marque **Encerrar a live no Facebook ao parar** para terminar a live quando clicar em **Parar**.
+
+O Facebook exige uma conta com pelo menos 60 dias e uma Página ou perfil profissional com pelo menos 100 seguidores. Se a API recusar, a mensagem aparece no cartão e na consola.
+
 ### Ecrã, microfone e áudio do jogo
 
 - **Captura de Ecrã / Jogo**: mostra **● ATIVA** ou **● SEM ECRÃ** e o nome da fonte escolhida. O botão muda entre **Escolher Ecrã / Jogo** e **Trocar Ecrã / Janela do Jogo**.
@@ -142,7 +155,7 @@ O ficheiro abre no VLC ou no navegador. Este teste não precisa de Stream Key ne
 ## 7. Separador Alertas & API
 
 1. Cole o **Facebook Access Token**. Use o olho para o mostrar ou ocultar.
-2. Preencha o **Live Video ID**.
+2. O **Live Video ID** é preenchido ao criar a live. Também pode colá-lo à mão.
 3. O **Page ID (opcional)** pode ficar vazio. O programa tenta detetá-lo.
 4. Escolha os **Tipos de alerta**: seguidores, apoiantes, estrelas, partilhas e reações.
 5. Em **Som do alerta**, use **Escolher .mp3/.wav**, **Ouvir** e **Repor padrão**.
@@ -161,13 +174,20 @@ A linha de estado da API muda entre:
 
 A monitorização começa com **Iniciar Live** e para com **Parar Live**. Com o token e o Live Video ID preenchidos, consulta a Graph API a cada 3 segundos.
 
-Permissões do token: `pages_read_engagement`, `pages_read_user_content`, `read_insights`, `publish_video`.
+Permissões do token: `publish_video` para o perfil; `pages_manage_posts` e `pages_read_engagement` para uma Página; `pages_read_user_content` e `read_insights` para os alertas.
 
 ## 8. Iniciar Live no Facebook
 
 O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg converte para H.264/AAC e publica no Facebook por RTMPS.
 
-### Antes do teste
+### Criar a live pelo programa
+
+1. Configure o token e o Page ID no separador **Alertas & API**.
+2. No cartão **Live no Facebook**, escreva o título e clique em **Criar live**.
+3. Confirme que a app preenche a **Stream Key** e o **Live Video ID** e mostra o estado.
+4. Clique em **Iniciar Live**. No fim, **Parar Live** encerra a live no Facebook se a opção estiver marcada.
+
+### Criar a live manualmente (alternativa)
 
 1. Abra o Facebook Live Producer e crie uma live.
 2. Use a privacidade **Apenas eu** no primeiro teste.
@@ -175,7 +195,7 @@ O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg convert
 
 ### Iniciar
 
-1. No separador **Transmissão**, cole a **Stream Key do Facebook**.
+1. No separador **Transmissão**, confirme a **Stream Key do Facebook**. Se criou a live pelo programa, já está preenchida.
 2. Confirme o ecrã, o microfone e a qualidade. Para o primeiro teste, use `720p 30fps (2500 kbps)`.
 3. Clique em **Iniciar Live**.
 
@@ -187,8 +207,8 @@ O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg convert
 O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave aparece como `***` na consola.
 
 4. Fale para o microfone e confirme o som no preview do Facebook.
-5. Clique em **Parar Live**.
-6. Termine a live no Live Producer.
+5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
+6. Se criou a live manualmente, termine também a live no Live Producer.
 
 O atalho **F9** inicia ou para a live quando a janela está focada.
 
@@ -229,6 +249,7 @@ Os atalhos só funcionam com a janela focada.
 - **API com token inválido:** gere um token novo no Graph API Explorer.
 - **Aviso do SmartScreen:** use **Mais informações > Executar mesmo assim**.
 - **A live não aparece no Facebook:** confirme a Stream Key e veja as linhas `[FFMPEG]` na consola.
+- **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
 - **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
 
 ## 12. Lista final

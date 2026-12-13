@@ -89,7 +89,7 @@ export function TabAlerts({
             type="text"
             value={config.live_video_id}
             onChange={(e) => onChangeConfig('live_video_id', e.target.value)}
-            placeholder="Ex.: 123456789012345"
+            placeholder="Preenchido ao criar a live"
             className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
           />
         </div>
@@ -108,7 +108,9 @@ export function TabAlerts({
         <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
           Obtenha o token em developers.facebook.com/tools/explorer
           <br />
-          Permissões: pages_read_engagement, pages_read_user_content, read_insights, publish_video.
+          Perfil: publish_video. Página: pages_manage_posts e pages_read_engagement.
+          <br />
+          Alertas: pages_read_user_content e read_insights. Para uma Página, use um token de Página.
         </p>
 
         <div className="pt-2 space-y-2">

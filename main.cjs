@@ -1,4 +1,4 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, session } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, session, shell } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 
@@ -127,6 +127,14 @@ async function start() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  // Links (por exemplo, a live no Facebook) abrem no navegador do sistema.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
   });
 
   window.loadURL(APP_URL);

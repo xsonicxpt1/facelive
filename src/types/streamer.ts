@@ -67,6 +67,9 @@ export const DEFAULT_ALERT_SOUND_URL = '/alerta_padrao.wav';
 
 export interface StreamerConfig {
   stream_key: string;
+  live_title: string;
+  auto_create_live: boolean;
+  auto_end_live: boolean;
   mic_device: string;
   desktop_device: string;
   mic_volume: number;
@@ -105,6 +108,9 @@ export interface StreamerConfig {
 
 export const DEFAULT_CONFIG: StreamerConfig = {
   stream_key: '',
+  live_title: 'Transmissão de jogos',
+  auto_create_live: false,
+  auto_end_live: true,
   mic_device: '',
   desktop_device: 'Áudio do ecrã / separador (WebRTC)',
   mic_volume: 1.0,
@@ -128,7 +134,7 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   access_token: '',
   live_video_id: '',
   page_id: '',
-  graph_version: 'v21.0',
+  graph_version: 'v27.0',
   poll_interval: 3,
   alert_followers: true,
   alert_supporters: true,

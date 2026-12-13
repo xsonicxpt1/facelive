@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
+  Facebook,
   FolderOpen,
   RefreshCw,
   FlaskConical,
@@ -60,6 +61,13 @@ interface TabStreamProps {
   onVolumeChange: (channel: 'mic' | 'jogo', val: number) => void;
   webcamPhotoUrl: string | null;
   encoderInUse: string;
+  facebookStatusLabel: string;
+  facebookPermalink: string;
+  facebookBusy: string | null;
+  facebookError: string;
+  onCreateFacebookLive: () => void;
+  onEndFacebookLive: () => void;
+  onRefreshFacebookStatus: () => void;
 }
 
 export function TabStream({
@@ -94,6 +102,13 @@ export function TabStream({
   onVolumeChange,
   webcamPhotoUrl,
   encoderInUse,
+  facebookStatusLabel,
+  facebookPermalink,
+  facebookBusy,
+  facebookError,
+  onCreateFacebookLive,
+  onEndFacebookLive,
+  onRefreshFacebookStatus,
 }: TabStreamProps) {
   const [showKey, setShowKey] = useState(false);
   const overlayInputRef = useRef<HTMLInputElement | null>(null);
@@ -109,6 +124,17 @@ export function TabStream({
   const silenceWarnings: string[] = [];
   if (micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
   if (gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
+
+  const facebookStatusColor =
+    facebookStatusLabel === 'Em direto'
+      ? 'text-[#38d17a]'
+      : facebookStatusLabel === 'Terminada'
+        ? 'text-[#8a8a95]'
+        : facebookStatusLabel === 'Erro'
+          ? 'text-[#ff5a5a]'
+          : 'text-[#ffb02e]';
+  const facebookActive = ['Em direto', 'Criada', 'Agendada'].includes(facebookStatusLabel);
+  const facebookEnded = ['Terminada', 'Gravação'].includes(facebookStatusLabel);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-full min-h-0">
@@ -152,6 +178,112 @@ export function TabStream({
               Recarregar
             </button>
           </div>
+        </div>
+
+        {/* Live no Facebook */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-white">Live no Facebook</span>
+            <span className={`text-xs font-bold ${facebookStatusColor}`}>
+              {facebookStatusLabel}
+            </span>
+          </div>
+
+          <div className="text-[11px] text-[#9a9aa5]">
+            {config.live_video_id
+              ? `Live Video ID: ${config.live_video_id}`
+              : 'Ainda sem Live Video ID.'}
+          </div>
+
+          <input
+            type="text"
+            value={config.live_title}
+            onChange={(e) => onChangeConfig('live_title', e.target.value)}
+            placeholder="Título da live"
+            maxLength={200}
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+          />
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onCreateFacebookLive}
+              disabled={
+                isRunning ||
+                facebookBusy !== null ||
+                facebookActive ||
+                !config.access_token.trim()
+              }
+              className="flex-1 min-w-[130px] py-2 px-3 bg-[#2f6fed] hover:bg-[#3a7bf0] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Facebook className="w-4 h-4" />
+              {facebookBusy === 'create' ? 'A criar...' : 'Criar live'}
+            </button>
+            <button
+              type="button"
+              onClick={onRefreshFacebookStatus}
+              disabled={facebookBusy !== null || !config.live_video_id}
+              className="py-2 px-3 bg-[#33333d] hover:bg-[#3d3d49] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${facebookBusy === 'status' ? 'animate-spin' : ''}`} />
+              Estado
+            </button>
+            {config.live_video_id && (
+              <button
+                type="button"
+                onClick={onEndFacebookLive}
+                disabled={isRunning || facebookBusy !== null || facebookEnded}
+                className="py-2 px-3 bg-[#5a2a2a] hover:bg-[#6a3333] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                {facebookBusy === 'end' ? 'A encerrar...' : 'Encerrar'}
+              </button>
+            )}
+          </div>
+
+          {facebookPermalink && (
+            <a
+              href={facebookPermalink}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block text-[11px] text-[#6aa8ff] underline"
+            >
+              Ver no Facebook
+            </a>
+          )}
+
+          {facebookError && <p className="text-[11px] text-[#ff5a5a]">{facebookError}</p>}
+
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={config.auto_create_live}
+                onChange={(e) => onChangeConfig('auto_create_live', e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+              />
+              Criar automaticamente ao iniciar
+            </label>
+            <label className="flex items-center gap-2 text-[11px] text-white cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={config.auto_end_live}
+                onChange={(e) => onChangeConfig('auto_end_live', e.target.checked)}
+                className="w-3.5 h-3.5 accent-[#2f6fed] cursor-pointer"
+              />
+              Encerrar a live no Facebook ao parar
+            </label>
+          </div>
+
+          {!config.access_token.trim() && (
+            <p className="text-[11px] text-[#ffb02e]">
+              Configure o Access Token em <strong>Alertas & API</strong>.
+            </p>
+          )}
+          <p className="text-[11px] text-[#8a8a95] leading-relaxed">
+            Página: preencha o Page ID e use um token de Página. Perfil: deixe o Page ID vazio.
+            A Stream Key é preenchida ao criar a live.
+          </p>
         </div>
 
         {/* Fonte de Ecrã / Jogo */}

@@ -35,7 +35,9 @@ const ENCODER_CODECS: Record<string, string> = {
 const RTMPS_BASE = (
   process.env.FBLIVE_RTMPS_BASE || 'rtmps://live-api-s.facebook.com:443/rtmp'
 ).replace(/\/+$/, '');
+const GRAPH_BASE = (process.env.GRAPH_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
 const LIVE_KEY_RE = /^[A-Za-z0-9._~-]{8,300}$/;
+const GRAPH_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const encoderProbeCache = new Map<string, boolean>();
 let activeLive: ChildProcessWithoutNullStreams | null = null;
 
@@ -222,7 +224,7 @@ async function fetchGraph(
   const cleanVersion = (version || 'v21.0').trim().replace(/^\/+|\/+$/g, '');
   const cleanPath = graphPath.replace(/^\/+/, '');
   const search = new URLSearchParams({ ...params, access_token: token });
-  const url = `https://graph.facebook.com/${cleanVersion}/${cleanPath}?${search.toString()}`;
+  const url = `${GRAPH_BASE}/${cleanVersion}/${cleanPath}?${search.toString()}`;
 
   try {
     const controller = new AbortController();
@@ -281,6 +283,66 @@ async function fetchGraph(
       lastError: `Falha de rede (${endpointKey}): ${detail}`,
       okRead: false,
     };
+  }
+}
+
+async function graphRequest(
+  version: string,
+  graphPath: string,
+  params: Record<string, string>,
+  token: string,
+  method: 'GET' | 'POST',
+): Promise<{ data: Record<string, unknown> | null; tokenError: boolean; error: string }> {
+  const cleanVersion = (version || 'v27.0').trim().replace(/^\/+|\/+$/g, '');
+  const cleanPath = graphPath.replace(/^\/+/, '');
+  const search = new URLSearchParams({ ...params, access_token: token });
+  const url = `${GRAPH_BASE}/${cleanVersion}/${cleanPath}`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const resp = await fetch(method === 'GET' ? `${url}?${search.toString()}` : url, {
+      method,
+      headers:
+        method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : undefined,
+      body: method === 'POST' ? search.toString() : undefined,
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    const text = await resp.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // A resposta nao era JSON.
+    }
+
+    const graphError = (json.error || null) as {
+      message?: string;
+      code?: number;
+      error_user_title?: string;
+      error_user_msg?: string;
+    } | null;
+
+    if (resp.ok && !graphError) {
+      return { data: json, tokenError: false, error: '' };
+    }
+
+    const code = Number(graphError?.code || 0);
+    const rawMessage = String(
+      graphError?.error_user_msg || graphError?.message || text.slice(0, 300) || `HTTP ${resp.status}`,
+    ).split(token).join('***');
+
+    if (resp.status === 401 || [102, 190, 463, 467].includes(code)) {
+      return { data: null, tokenError: true, error: 'Token invalido ou expirado.' };
+    }
+
+    const prefix = graphError?.error_user_title ? `${graphError.error_user_title}: ` : '';
+    return { data: null, tokenError: false, error: `${prefix}${rawMessage}` };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { data: null, tokenError: false, error: `Falha de rede: ${detail}` };
   }
 }
 
@@ -637,6 +699,176 @@ async function createAppServer(): Promise<void> {
       comments,
       stars,
       supporters,
+    });
+  });
+
+  // Cria uma live no perfil ou na Pagina e devolve a Stream Key e o ID.
+  app.post('/api/graph/live/create', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      accessToken?: string;
+      pageId?: string;
+      graphVersion?: string;
+      title?: string;
+    };
+    const accessToken = String(body.accessToken || '').trim();
+    const pageId = String(body.pageId || '').trim();
+    const graphVersion = String(body.graphVersion || 'v27.0').trim();
+    const title = String(body.title || '').trim().slice(0, 200) || 'FB Live Streamer';
+
+    if (!accessToken) {
+      res.status(400).json({ ok: false, error: 'Access Token em falta.' });
+      return;
+    }
+    if (pageId && !GRAPH_ID_RE.test(pageId)) {
+      res.status(400).json({ ok: false, error: 'Page ID invalido.' });
+      return;
+    }
+
+    const target = pageId || 'me';
+    const result = await graphRequest(
+      graphVersion,
+      `${target}/live_videos`,
+      { status: 'LIVE_NOW', title },
+      accessToken,
+      'POST',
+    );
+
+    if (!result.data) {
+      res.status(result.tokenError ? 401 : 502).json({
+        ok: false,
+        tokenError: result.tokenError,
+        error: result.error,
+      });
+      return;
+    }
+
+    const liveVideoId = String(result.data.id || '');
+    const streamUrl = String(result.data.secure_stream_url || result.data.stream_url || '');
+    const keyMatch = streamUrl.match(/\/rtmp\/([^/?#]+)/);
+    let streamKey = keyMatch ? keyMatch[1] : '';
+    if (streamKey) {
+      try {
+        streamKey = decodeURIComponent(streamKey);
+      } catch {
+        // Usa a chave como veio.
+      }
+    }
+
+    if (!liveVideoId || !streamKey) {
+      res.status(502).json({
+        ok: false,
+        liveVideoId,
+        error: 'A API criou a live, mas nao devolveu a Stream Key. Veja o Live Producer.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      liveVideoId,
+      streamKey,
+      streamUrl,
+      permalinkUrl: String(result.data.permalink_url || ''),
+      status: String(result.data.status || 'LIVE_NOW'),
+      title,
+    });
+  });
+
+  // Le o estado da live no Facebook.
+  app.post('/api/graph/live/status', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      accessToken?: string;
+      liveVideoId?: string;
+      graphVersion?: string;
+    };
+    const accessToken = String(body.accessToken || '').trim();
+    const liveVideoId = String(body.liveVideoId || '').trim();
+    const graphVersion = String(body.graphVersion || 'v27.0').trim();
+
+    if (!accessToken || !liveVideoId) {
+      res.status(400).json({ ok: false, error: 'Access Token ou Live Video ID em falta.' });
+      return;
+    }
+    if (!GRAPH_ID_RE.test(liveVideoId)) {
+      res.status(400).json({ ok: false, error: 'Live Video ID invalido.' });
+      return;
+    }
+
+    const result = await graphRequest(
+      graphVersion,
+      liveVideoId,
+      { fields: 'status,title,permalink_url,creation_time' },
+      accessToken,
+      'GET',
+    );
+
+    if (!result.data) {
+      res.status(result.tokenError ? 401 : 502).json({
+        ok: false,
+        tokenError: result.tokenError,
+        error: result.error,
+      });
+      return;
+    }
+
+    const rawStatus = result.data.status;
+    let status = '';
+    if (typeof rawStatus === 'string') {
+      status = rawStatus;
+    } else if (rawStatus && typeof rawStatus === 'object' && 'value' in rawStatus) {
+      status = String((rawStatus as { value?: unknown }).value || '');
+    }
+
+    res.json({
+      ok: true,
+      liveVideoId,
+      status,
+      title: String(result.data.title || ''),
+      permalinkUrl: String(result.data.permalink_url || ''),
+    });
+  });
+
+  // Encerra a live no Facebook.
+  app.post('/api/graph/live/end', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      accessToken?: string;
+      liveVideoId?: string;
+      graphVersion?: string;
+    };
+    const accessToken = String(body.accessToken || '').trim();
+    const liveVideoId = String(body.liveVideoId || '').trim();
+    const graphVersion = String(body.graphVersion || 'v27.0').trim();
+
+    if (!accessToken || !liveVideoId) {
+      res.status(400).json({ ok: false, error: 'Access Token ou Live Video ID em falta.' });
+      return;
+    }
+    if (!GRAPH_ID_RE.test(liveVideoId)) {
+      res.status(400).json({ ok: false, error: 'Live Video ID invalido.' });
+      return;
+    }
+
+    const result = await graphRequest(
+      graphVersion,
+      liveVideoId,
+      { end_live_video: 'true' },
+      accessToken,
+      'POST',
+    );
+
+    if (!result.data) {
+      res.status(result.tokenError ? 401 : 502).json({
+        ok: false,
+        tokenError: result.tokenError,
+        error: result.error,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      liveVideoId,
+      status: String(result.data.status || 'LIVE_STOPPED'),
     });
   });
 
