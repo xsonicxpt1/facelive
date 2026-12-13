@@ -15,12 +15,15 @@ SmartScreen porque o ficheiro não tem assinatura digital.
 ## Compilar no GitHub
 
 O workflow **Build Windows desktop** corre quando a `main` muda e também a
-pedido em **Actions > Build Windows desktop > Run workflow**.
+pedido em **Actions > Build Windows desktop > Run workflow**. Cada execução
+atualiza a release **portable**.
 
-1. Abra **Actions > Build Windows desktop**.
-2. Abra a execução mais recente.
-3. Descarregue o artefacto **FB-Live-Streamer-Windows-x64**.
-4. Extraia o zip e execute `FB Live Streamer.exe`.
+1. Abra https://github.com/xsonicxpt1/facelive/releases/tag/portable
+2. Descarregue **FB-Live-Streamer-Windows.zip**.
+3. Extraia o zip e execute `FB Live Streamer.exe`.
+
+O mesmo zip fica no artefacto da execução, mas expira em 30 dias. A release
+não expira.
 
 O zip contém a aplicação, o runtime Electron e o FFmpeg. Não precisa de instalação.
 

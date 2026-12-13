@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -113,3 +113,25 @@ jobs:
           path: FB-Live-Streamer-Windows.zip
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publicar release portatil
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "portable"
+          $titulo = "FB Live Streamer - portatil"
+          $notas = "Descarregue FB-Live-Streamer-Windows.zip, extraia e execute FB Live Streamer.exe. O zip inclui o FFmpeg. Commit: ${{ github.sha }}"
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $titulo --notes $notas --latest
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao criar a release." }
+          } else {
+            gh release edit $tag --title $titulo --notes $notas --latest
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar a release." }
+          }
+
+          gh release upload $tag FB-Live-Streamer-Windows.zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar o zip para a release." }
+          Write-Host "Release portatil atualizada."

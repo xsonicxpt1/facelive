@@ -16,11 +16,12 @@ O programa abre num painel local. Não precisa de Python nem de instalar bibliot
 
 ### Com o zip portátil
 
-1. Abra o repositório no GitHub e vá a **Actions > Build Windows desktop**.
-2. Abra a execução mais recente com visto verde.
-3. Descarregue o artefacto **FB-Live-Streamer-Windows-x64**.
-4. Extraia o zip.
-5. Execute `FB Live Streamer.exe`.
+1. Abra https://github.com/xsonicxpt1/facelive/releases/tag/portable
+2. Descarregue **FB-Live-Streamer-Windows.zip**.
+3. Extraia o zip.
+4. Execute `FB Live Streamer.exe`.
+
+Também pode descarregar o mesmo zip em **Actions > Build Windows desktop**, mas esse ficheiro expira em 30 dias. A release não expira.
 
 O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > Executar mesmo assim**. O ficheiro não tem assinatura digital.
 
