@@ -66,7 +66,14 @@ function registerCaptureIpc() {
 
   ipcMain.handle('desktop:select-source', (_event, id, withAudio) => {
     if (typeof id !== 'string' || !id) return false;
-    pendingDisplaySource = { id, withAudio: Boolean(withAudio) };
+    pendingDisplaySource = { mode: 'source', id, withAudio: Boolean(withAudio) };
+    return true;
+  });
+
+  // Pede uma captura separada do audio do sistema. A imagem de uma janela
+  // pode nao trazer audio; o loopback do ecra traz o som do computador.
+  ipcMain.handle('desktop:system-audio', () => {
+    pendingDisplaySource = { mode: 'system-audio' };
     return true;
   });
 }
@@ -82,7 +89,7 @@ async function start() {
 
   // O painel escolhe a fonte antes de chamar getDisplayMedia. Aqui entrega-se
   // essa fonte e, no Windows, o audio do sistema (loopback) quando pedido.
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     const pending = pendingDisplaySource;
     pendingDisplaySource = null;
     if (!pending) {
@@ -91,12 +98,21 @@ async function start() {
     }
     try {
       const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      if (pending.mode === 'system-audio') {
+        const screen = sources.find((item) => item.id.startsWith('screen:'));
+        if (!screen) {
+          callback({});
+          return;
+        }
+        callback({ video: screen, audio: 'loopback' });
+        return;
+      }
       const source = sources.find((item) => item.id === pending.id);
       if (!source) {
         callback({});
         return;
       }
-      if (pending.withAudio && process.platform === 'win32') {
+      if (pending.withAudio && request.audioRequested && process.platform === 'win32') {
         callback({ video: source, audio: 'loopback' });
       } else {
         callback({ video: source });

@@ -334,6 +334,7 @@ export function useStreamEngine({
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const webcamDeviceActiveRef = useRef<string>('');
   const micStreamRef = useRef<MediaStream | null>(null);
+  const systemAudioStreamRef = useRef<MediaStream | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const micGainNodeRef = useRef<GainNode | null>(null);
@@ -500,6 +501,49 @@ export function useStreamEngine({
     },
     [ensureAudioContext, getConfig],
   );
+
+  const stopSystemAudioStream = useCallback(() => {
+    if (systemAudioStreamRef.current) {
+      systemAudioStreamRef.current.getTracks().forEach((t) => t.stop());
+      systemAudioStreamRef.current = null;
+    }
+  }, []);
+
+  // O audio de uma janela pode vir vazio. Pede-se o loopback do ecra em
+  // separado e usa-se so a faixa de audio; o video fica vivo mas nao entra na cena.
+  const captureSystemAudioStream = useCallback(async (): Promise<MediaStream | null> => {
+    if (!window.desktop?.requestSystemAudio || !navigator.mediaDevices?.getDisplayMedia) {
+      return null;
+    }
+    stopSystemAudioStream();
+    try {
+      const ok = await window.desktop.requestSystemAudio();
+      if (!ok) return null;
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 1 },
+        audio: true,
+      });
+      const tracks = stream.getAudioTracks();
+      if (tracks.length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        onLog(
+          '[CAPTURA] O Windows nao entregou audio do sistema. Verifique a saida de som e o modo exclusivo.',
+          'warning',
+        );
+        return null;
+      }
+      systemAudioStreamRef.current = stream;
+      onLog(
+        `[CAPTURA] Audio do sistema ligado em separado (${tracks[0].label || 'loopback'}).`,
+        'info',
+      );
+      return stream;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onLog(`[CAPTURA] Nao foi possivel capturar o audio do sistema: ${msg}`, 'warning');
+      return null;
+    }
+  }, [onLog, stopSystemAudioStream]);
 
   const refreshDevices = useCallback(async () => {
     onFooter('A procurar dispositivos...');
@@ -1002,6 +1046,7 @@ export function useStreamEngine({
           audio,
         });
 
+        stopSystemAudioStream();
         if (screenStreamRef.current) {
           screenStreamRef.current.getTracks().forEach((t) => t.stop());
         }
@@ -1015,16 +1060,29 @@ export function useStreamEngine({
           sVid.play().catch(() => {}),
           new Promise<void>((resolve) => window.setTimeout(resolve, 2000)),
         ]);
-        connectGameAudioFromStream(audio ? displayStream : null);
+
+        let gameAudioStream: MediaStream | null = null;
+        if (audio) {
+          const ownAudio = displayStream.getAudioTracks();
+          if (ownAudio.length > 0) {
+            onLog(`[CAPTURA] A fonte entregou ${ownAudio.length} faixa(s) de audio.`, 'info');
+          } else {
+            onLog(
+              '[CAPTURA] A fonte nao entregou audio. A capturar o audio do sistema a parte...',
+              'warning',
+            );
+          }
+          // Pede sempre o loopback do ecra. Se falhar, usa o audio da fonte.
+          gameAudioStream = await captureSystemAudioStream();
+          if (!gameAudioStream && ownAudio.length > 0) {
+            gameAudioStream = new MediaStream(ownAudio);
+            onLog('[CAPTURA] Usei o audio da propria fonte.', 'info');
+          }
+        }
+        connectGameAudioFromStream(gameAudioStream);
 
         const trackLabel = displayStream.getVideoTracks()[0]?.label || '';
         setScreenSourceName(chosenName || trackLabel || 'Ecrã / Janela');
-        if (audio && displayStream.getAudioTracks().length === 0) {
-          onLog(
-            '[CAPTURA] A fonte não entregou áudio do sistema. O vídeo continua sem som do jogo.',
-            'warning',
-          );
-        }
 
         displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
           // Ignora o fim de uma partilha antiga depois de trocar de fonte.
@@ -1033,6 +1091,7 @@ export function useStreamEngine({
           setScreenSourceName('');
           if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
           screenStreamRef.current = null;
+          stopSystemAudioStream();
           connectGameAudioFromStream(null);
           onLog('[CAPTURA] Partilha de ecrã terminada.', 'info');
         });
@@ -1051,10 +1110,19 @@ export function useStreamEngine({
         return false;
       }
     },
-    [connectGameAudioFromStream, getConfig, onFooter, onLog, openSourcePicker],
+    [
+      captureSystemAudioStream,
+      connectGameAudioFromStream,
+      getConfig,
+      onFooter,
+      onLog,
+      openSourcePicker,
+      stopSystemAudioStream,
+    ],
   );
 
   const releaseCaptureStreams = useCallback(() => {
+    stopSystemAudioStream();
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -1066,7 +1134,7 @@ export function useStreamEngine({
     }
     stopWebcamStream();
     connectGameAudioFromStream(null);
-  }, [connectGameAudioFromStream, stopWebcamStream]);
+  }, [connectGameAudioFromStream, stopSystemAudioStream, stopWebcamStream]);
 
   const stopPreview = useCallback(
     (notifyFooter = false) => {
@@ -1399,7 +1467,7 @@ export function useStreamEngine({
           // A pré-visualização capta o ecrã sem áudio. Pede outra partilha
           // para incluir o áudio do jogo.
           sourceOk = await selectScreenSource(true);
-        } else if (keptScreen) {
+        } else if (keptScreen && !gameSourceRef.current) {
           connectGameAudioFromStream(keptScreen);
         }
         if (!sourceOk || !screenStreamRef.current) {

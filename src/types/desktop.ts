@@ -9,6 +9,7 @@ export interface DesktopSource {
 export interface DesktopApi {
   listSources: () => Promise<DesktopSource[]>;
   selectSource: (id: string, withAudio: boolean) => Promise<boolean>;
+  requestSystemAudio: () => Promise<boolean>;
 }
 
 declare global {
