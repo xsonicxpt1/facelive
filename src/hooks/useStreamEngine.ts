@@ -1167,7 +1167,7 @@ export function useStreamEngine({
 
           try {
       if (!screenStreamRef.current) {
-        const sourceOk = await selectScreenSource(false);
+        const sourceOk = await selectScreenSource(true);
         if (!sourceOk || !screenStreamRef.current) {
           setPreviewStatus('Parada.');
           onFooter('Seleção de ecrã cancelada.');
@@ -1181,7 +1181,10 @@ export function useStreamEngine({
       setPreviewActive(true);
       setPreviewStatus('A receber imagens...');
       startCompositorLoop(15);
-      onLog('[PREVIEW] Pré-visualização aberta (sem áudio).', 'info');
+      onLog(
+        '[PREVIEW] Pré-visualização aberta com áudio do sistema. Use Iniciar transmissão para enviar.',
+        'info',
+      );
       onFooter('Pré-visualização ativa.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
