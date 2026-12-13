@@ -1,6 +1,9 @@
 node_modules/
 build/
 dist/
+release/
+release-portable/
+FB-Live-Streamer-Windows.zip
 installer/
 coverage/
 .DS_Store

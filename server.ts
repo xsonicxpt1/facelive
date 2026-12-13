@@ -5,14 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
-
 dotenv.config();
 
 const execFileAsync = promisify(execFile);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MODULE_DIR = process.env.ELECTRON === '1'
+  ? path.resolve(
+      (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath ||
+      process.cwd(),
+    )
+  : path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
-const HOST = '0.0.0.0';
+const HOST = process.env.ELECTRON === '1' ? '127.0.0.1' : '0.0.0.0';
 
 const RESOLUTIONS: Record<
   string,
@@ -483,7 +486,7 @@ async function createAppServer(): Promise<void> {
   });
 
   if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(MODULE_DIR, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get('*', (_req: Request, res: Response) => {
@@ -491,6 +494,7 @@ async function createAppServer(): Promise<void> {
       });
     }
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -503,7 +507,11 @@ async function createAppServer(): Promise<void> {
   });
 }
 
-createAppServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export { createAppServer };
+
+if (process.env.ELECTRON !== '1') {
+  createAppServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
