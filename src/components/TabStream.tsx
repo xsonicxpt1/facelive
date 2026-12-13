@@ -40,6 +40,7 @@ interface TabStreamProps {
   onWebcamChanged: (enabled: boolean, deviceId: string) => void;
   onSelectScreen: () => void;
   screenActive: boolean;
+  screenSourceName: string;
   onOverlayFilePicked: (file: File | null) => void;
   runState: StreamRunState;
   busy: boolean;
@@ -73,6 +74,7 @@ export function TabStream({
   onWebcamChanged,
   onSelectScreen,
   screenActive,
+  screenSourceName,
   onOverlayFilePicked,
   runState,
   busy,
@@ -172,6 +174,15 @@ export function TabStream({
             <Monitor className="w-4 h-4" />
             <span>{screenActive ? 'Trocar Ecrã / Janela do Jogo' : 'Escolher Ecrã / Jogo'}</span>
           </button>
+          {screenSourceName ? (
+            <p className="text-[11px] text-[#38d17a] truncate" title={screenSourceName}>
+              Fonte: {screenSourceName}
+            </p>
+          ) : (
+            <p className="text-[11px] text-[#8a8a95]">
+              Escolha a janela do jogo ou o ecrã inteiro. Clique em Partilhar para confirmar.
+            </p>
+          )}
         </div>
 
         {/* Microfone */}
@@ -194,29 +205,12 @@ export function TabStream({
           </select>
         </div>
 
-        {/* Áudio do sistema / Desktop */}
+        {/* Áudio do jogo */}
         <div>
-          <label className="block text-sm font-bold text-white mb-1">
-            Áudio do sistema / Desktop
-          </label>
-          <select
-            value={config.desktop_device}
-            onChange={(e) => onChangeConfig('desktop_device', e.target.value)}
-            className="w-full bg-[#25252e] border border-white/10 rounded-md px-3 py-2 text-sm text-white focus:outline-none focus:border-[#2f6fed]"
-          >
-            <option value="Áudio do ecrã / separador (WebRTC)">
-              Áudio do ecrã / separador (WebRTC)
-            </option>
-            <option value="">(nenhum)</option>
-            {audioDevices.map((dev) => (
-              <option key={dev.deviceId} value={dev.label}>
-                {dev.label}
-              </option>
-            ))}
-          </select>
-          <p className="text-[11px] text-[#9a9aa5] leading-relaxed mt-1">
-            Marque &ldquo;Partilhar áudio&rdquo; na janela do navegador ao escolher o ecrã ou
-            separador do jogo.
+          <label className="block text-sm font-bold text-white mb-1">Áudio do jogo</label>
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+            O som do jogo entra pela captura. Marque <strong>Incluir áudio do sistema</strong> na
+            janela de escolha da fonte. O microfone é misturado à parte.
           </p>
         </div>
 

@@ -13,7 +13,14 @@ import {
   type StreamStats,
   type StreamerConfig,
 } from '../types/streamer';
+import type { DesktopSource } from '../types/desktop';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
+
+interface SourceChoice {
+  id: string;
+  name: string;
+  audio: boolean;
+}
 
 interface UseStreamEngineOptions {
   getConfig: () => StreamerConfig;
@@ -265,6 +272,12 @@ export function useStreamEngine({
     'Parada.' | 'A preparar a captura...' | 'A receber imagens...'
   >('Parada.');
   const [screenActive, setScreenActive] = useState(false);
+  const [screenSourceName, setScreenSourceName] = useState('');
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
+  const [sourcePickerLoading, setSourcePickerLoading] = useState(false);
+  const [sourcePickerError, setSourcePickerError] = useState('');
+  const [sourcePickerWithAudio, setSourcePickerWithAudio] = useState(true);
+  const [desktopSources, setDesktopSources] = useState<DesktopSource[]>([]);
   const [micMuted, setMicMuted] = useState(false);
   const [micPeak, setMicPeak] = useState<number | null>(null);
   const [gamePeak, setGamePeak] = useState<number | null>(null);
@@ -285,6 +298,7 @@ export function useStreamEngine({
   const overlayLoadedUrlRef = useRef<string>('');
 
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const sourcePickerResolveRef = useRef<((choice: SourceChoice | null) => void) | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const webcamDeviceActiveRef = useRef<string>('');
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -851,17 +865,101 @@ export function useStreamEngine({
     [captureWebcamSnapshot, stopWebcamStream],
   );
 
+  const refreshDesktopSources = useCallback(async () => {
+    if (!window.desktop?.listSources) return;
+    setSourcePickerLoading(true);
+    setSourcePickerError('');
+    try {
+      const list = await window.desktop.listSources();
+      setDesktopSources(list);
+      if (list.length === 0) {
+        setSourcePickerError('Nenhuma janela ou ecrã encontrado. Abra o jogo e clique em Atualizar.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSourcePickerError(`Não foi possível listar as fontes: ${msg}`);
+    } finally {
+      setSourcePickerLoading(false);
+    }
+  }, []);
+
+  // Abre a lista de janelas e ecrãs e espera pela escolha. A promessa fica
+  // guardada para o botão Partilhar ou Cancelar a resolver.
+  const openSourcePicker = useCallback(
+    (withAudio: boolean): Promise<SourceChoice | null> => {
+      if (!window.desktop?.listSources || !window.desktop.selectSource) {
+        return Promise.resolve(null);
+      }
+      setSourcePickerWithAudio(withAudio);
+      setSourcePickerOpen(true);
+      setDesktopSources([]);
+      setSourcePickerError('');
+      const choice = new Promise<SourceChoice | null>((resolve) => {
+        sourcePickerResolveRef.current = resolve;
+      });
+      void refreshDesktopSources();
+      return choice;
+    },
+    [refreshDesktopSources],
+  );
+
+  const cancelSourcePicker = useCallback(() => {
+    const resolve = sourcePickerResolveRef.current;
+    sourcePickerResolveRef.current = null;
+    setSourcePickerOpen(false);
+    setSourcePickerLoading(false);
+    resolve?.(null);
+  }, []);
+
+  const confirmSourcePicker = useCallback(
+    async (id: string, withAudio: boolean) => {
+      const resolve = sourcePickerResolveRef.current;
+      sourcePickerResolveRef.current = null;
+      setSourcePickerOpen(false);
+      if (!resolve) return;
+      const selected = desktopSources.find((source) => source.id === id);
+      try {
+        const ok = await window.desktop?.selectSource(id, withAudio);
+        if (!ok) {
+          resolve(null);
+          return;
+        }
+        resolve({ id, name: selected?.name || 'Ecrã / Janela', audio: withAudio });
+      } catch {
+        resolve(null);
+      }
+    },
+    [desktopSources],
+  );
+
   const selectScreenSource = useCallback(
     async (withAudio = true): Promise<boolean> => {
       if (!navigator.mediaDevices?.getDisplayMedia) {
         onLog('[CAPTURA] Partilha de ecrã não suportada neste navegador.', 'warning');
         return false;
       }
+
+      // No Electron, o painel mostra a lista de janelas e ecrãs. No navegador,
+      // usa-se o seletor nativo.
+      let chosenName = '';
+      let audio = withAudio;
+      const pickerAvailable = Boolean(window.desktop?.listSources && window.desktop.selectSource);
+      if (pickerAvailable) {
+        const choice = await openSourcePicker(withAudio);
+        if (!choice) {
+          onLog('[CAPTURA] Seleção de ecrã cancelada.', 'warning');
+          onFooter('Seleção de ecrã cancelada.');
+          return false;
+        }
+        chosenName = choice.name;
+        audio = choice.audio;
+      }
+
       try {
         const profile = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
         const displayStream = await navigator.mediaDevices.getDisplayMedia({
           video: { frameRate: profile.fps },
-          audio: withAudio,
+          audio,
         });
 
         if (screenStreamRef.current) {
@@ -871,27 +969,49 @@ export function useStreamEngine({
         setScreenActive(true);
         const sVid = getHiddenVideo(screenVideoRef);
         sVid.srcObject = displayStream;
-        await sVid.play();
-        if (withAudio) {
-          connectGameAudioFromStream(displayStream);
+        // Algumas janelas minimizadas demoram a entregar o primeiro frame.
+        // Nao bloqueia a captura se o video nao arrancar.
+        await Promise.race([
+          sVid.play().catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2000)),
+        ]);
+        connectGameAudioFromStream(audio ? displayStream : null);
+
+        const trackLabel = displayStream.getVideoTracks()[0]?.label || '';
+        setScreenSourceName(chosenName || trackLabel || 'Ecrã / Janela');
+        if (audio && displayStream.getAudioTracks().length === 0) {
+          onLog(
+            '[CAPTURA] A fonte não entregou áudio do sistema. O vídeo continua sem som do jogo.',
+            'warning',
+          );
         }
 
         displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
+          // Ignora o fim de uma partilha antiga depois de trocar de fonte.
+          if (screenStreamRef.current !== displayStream) return;
           setScreenActive(false);
+          setScreenSourceName('');
           if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
           screenStreamRef.current = null;
           connectGameAudioFromStream(null);
           onLog('[CAPTURA] Partilha de ecrã terminada.', 'info');
         });
-        onLog('[CAPTURA] Fonte de ecrã / jogo ligada na cena.', 'info');
-        onFooter('Ecrã / jogo capturado na cena.');
+        onLog(
+          chosenName
+            ? `[CAPTURA] Fonte ligada na cena: ${chosenName}`
+            : '[CAPTURA] Fonte de ecrã / jogo ligada na cena.',
+          'info',
+        );
+        onFooter(chosenName ? `A capturar: ${chosenName}` : 'Ecrã / jogo capturado na cena.');
         return true;
-      } catch {
-        onLog('[CAPTURA] Seleção de ecrã cancelada.', 'warning');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        onLog(`[CAPTURA] Não foi possível capturar a fonte: ${msg}`, 'warning');
+        onFooter('Não foi possível capturar a fonte.');
         return false;
       }
     },
-    [connectGameAudioFromStream, getConfig, onFooter, onLog],
+    [connectGameAudioFromStream, getConfig, onFooter, onLog, openSourcePicker],
   );
 
   const releaseCaptureStreams = useCallback(() => {
@@ -900,6 +1020,7 @@ export function useStreamEngine({
       screenStreamRef.current = null;
     }
     setScreenActive(false);
+    setScreenSourceName('');
     if (screenVideoRef.current) {
       screenVideoRef.current.srcObject = null;
     }
@@ -936,9 +1057,14 @@ export function useStreamEngine({
     setPreviewStatus('A preparar a captura...');
     onFooter('A abrir a pré-visualização...');
 
-    try {
+          try {
       if (!screenStreamRef.current) {
-        await selectScreenSource(false);
+        const sourceOk = await selectScreenSource(false);
+        if (!sourceOk || !screenStreamRef.current) {
+          setPreviewStatus('Parada.');
+          onFooter('Seleção de ecrã cancelada.');
+          return;
+        }
       }
       if (cfg.webcam_enabled) {
         await captureWebcamSnapshot(cfg.webcam_device);
@@ -974,6 +1100,9 @@ export function useStreamEngine({
       }
 
       const keptScreen = screenStreamRef.current;
+      const screenLive = Boolean(
+        keptScreen && keptScreen.getVideoTracks().some((track) => track.readyState === 'live'),
+      );
       if (previewActiveRef.current) {
         stopCompositorLoop();
         setPreviewActive(false);
@@ -1002,14 +1131,20 @@ export function useStreamEngine({
           await connectMicStream(cfg.mic_device);
         }
 
-        if (!keptScreen) {
-          await selectScreenSource(true);
-        } else if (!fileMode && keptScreen.getAudioTracks().length === 0) {
-          // A pré-visualização capta o ecrã sem áudio. Numa live, pede outra
-          // partilha para incluir o áudio do jogo.
-          await selectScreenSource(true);
-        } else {
+        let sourceOk = true;
+        if (!screenLive) {
+          sourceOk = await selectScreenSource(true);
+        } else if (keptScreen && keptScreen.getAudioTracks().length === 0) {
+          // A pré-visualização capta o ecrã sem áudio. Pede outra partilha
+          // para incluir o áudio do jogo.
+          sourceOk = await selectScreenSource(true);
+        } else if (keptScreen) {
           connectGameAudioFromStream(keptScreen);
+        }
+        if (!sourceOk || !screenStreamRef.current) {
+          setBusy(false);
+          onFooter('⚠ Escolha uma fonte de ecrã para iniciar.');
+          return false;
         }
 
         const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
@@ -1497,6 +1632,15 @@ export function useStreamEngine({
     previewStatus,
     previewCanvasRef,
     screenActive,
+    screenSourceName,
+    sourcePickerOpen,
+    sourcePickerLoading,
+    sourcePickerError,
+    sourcePickerWithAudio,
+    desktopSources,
+    refreshDesktopSources,
+    confirmSourcePicker,
+    cancelSourcePicker,
     micMuted,
     micPeak,
     gamePeak,

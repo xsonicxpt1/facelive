@@ -34,12 +34,15 @@ Se criar o instalador localmente com `npm run build:desktop`, execute-o e abra o
 ## 2. Dar permissões
 
 1. No separador **Transmissão**, clique em **Escolher Ecrã / Jogo**.
-2. Escolha o ecrã ou a janela do jogo.
-3. Se a janela de partilha tiver a opção **Partilhar áudio**, marque-a.
+2. Na janela **Escolher fonte de captura**, abra **Programas / Jogos** e escolha a janela do jogo. Para o ecrã todo, abra **Ecrãs**.
+3. Marque **Incluir áudio do sistema (jogo)** para o som do jogo entrar na live.
+4. Clique em **Partilhar**.
+
+Se o jogo não aparecer, clique em **Atualizar**. Se o jogo estiver em ecrã inteiro exclusivo, use **Ecrãs**.
 
 Na primeira utilização, o Windows pode pedir permissão para a câmara e o microfone. Autorize.
 
-**Esperado:** o estado **Captura de Ecrã / Jogo** passa a **● ATIVA** e a consola mostra `[CAPTURA] Fonte de ecrã / jogo ligada na cena.`
+**Esperado:** o estado **Captura de Ecrã / Jogo** passa a **● ATIVA**, mostra o nome da fonte, e a consola mostra `[CAPTURA] Fonte ligada na cena: ...`
 
 ## 3. Separador Transmissão
 
@@ -54,9 +57,9 @@ A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona s
 
 ### Ecrã, microfone e áudio do jogo
 
-- **Captura de Ecrã / Jogo**: mostra **● ATIVA** ou **● SEM ECRÃ**. O botão muda entre **Escolher Ecrã / Jogo** e **Trocar Ecrã / Janela do Jogo**.
+- **Captura de Ecrã / Jogo**: mostra **● ATIVA** ou **● SEM ECRÃ** e o nome da fonte escolhida. O botão muda entre **Escolher Ecrã / Jogo** e **Trocar Ecrã / Janela do Jogo**.
 - **Microfone**: escolha o dispositivo na lista. A opção `(nenhum)` desliga o microfone.
-- **Áudio do sistema / Desktop**: escolha **Áudio do ecrã / separador (WebRTC)**, `(nenhum)` ou um dispositivo. A escolha entra no comando equivalente. Para captar o áudio do jogo no painel, marque **Partilhar áudio** na janela de partilha.
+- **Áudio do jogo**: entra pela captura. Marque **Incluir áudio do sistema** na janela de escolha da fonte. O microfone é misturado à parte.
 - **Procurar dispositivos**: atualiza as listas. Os nomes só aparecem depois de dar permissão ao microfone.
 
 ### Webcam na Cena
@@ -220,7 +223,8 @@ Os atalhos só funcionam com a janela focada.
 - **A janela não abre:** feche outras instâncias do programa. A app usa a porta local 3210.
 - **Sem dispositivos na lista:** autorize o microfone e a câmara no Windows e clique em **Procurar dispositivos**.
 - **A partilha de ecrã foi cancelada:** clique outra vez em **Escolher Ecrã / Jogo**.
-- **Sem áudio do jogo:** repita a partilha e marque **Partilhar áudio**.
+- **O jogo não aparece na lista:** abra o jogo antes de escolher a fonte e clique em **Atualizar**. Se continuar, use **Ecrãs**.
+- **Sem áudio do jogo:** repita a partilha e marque **Incluir áudio do sistema (jogo)**.
 - **Microfone sem som:** confirme o dispositivo, o volume e se o botão mostra **Mutar Microfone**.
 - **API com token inválido:** gere um token novo no Graph API Explorer.
 - **Aviso do SmartScreen:** use **Mais informações > Executar mesmo assim**.
@@ -230,7 +234,7 @@ Os atalhos só funcionam com a janela focada.
 ## 12. Lista final
 
 1. A app abre e mostra **● PARADO**.
-2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA**.
+2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA** e mostra o nome da janela ou do ecrã.
 3. A pré-visualização mostra jogo, webcam e overlay.
 4. **Testar tudo (10 s)** termina com `Tudo pronto: ...`.
 5. **Gravar** cria um `.webm` que abre no VLC.

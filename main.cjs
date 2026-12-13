@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, desktopCapturer, ipcMain, session } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 
@@ -8,6 +8,9 @@ process.env.NODE_ENV = 'production';
 const PORT = Number(process.env.PORT || 3210);
 const APP_URL = `http://127.0.0.1:${PORT}`;
 process.env.PORT = String(PORT);
+
+// Fonte escolhida no painel. O handler do getDisplayMedia usa esta fonte.
+let pendingDisplaySource = null;
 
 function waitForServer(timeoutMs = 15000) {
   const started = Date.now();
@@ -35,11 +38,72 @@ function waitForServer(timeoutMs = 15000) {
   });
 }
 
+// Lista ecras e janelas com miniatura e icone. A janela do proprio programa
+// fica de fora para nao aparecer na lista.
+async function listCaptureSources() {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen', 'window'],
+    thumbnailSize: { width: 320, height: 180 },
+    fetchWindowIcons: true,
+  });
+
+  return sources
+    .filter((source) => source.name !== 'FB Live Streamer')
+    .map((source) => {
+      const isScreen = source.id.startsWith('screen:');
+      return {
+        id: source.id,
+        name: source.name || (isScreen ? 'Ecra' : 'Janela sem titulo'),
+        kind: isScreen ? 'screen' : 'window',
+        thumbnail: source.thumbnail && !source.thumbnail.isEmpty() ? source.thumbnail.toDataURL() : '',
+        appIcon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : null,
+      };
+    });
+}
+
+function registerCaptureIpc() {
+  ipcMain.handle('desktop:list-sources', () => listCaptureSources());
+
+  ipcMain.handle('desktop:select-source', (_event, id, withAudio) => {
+    if (typeof id !== 'string' || !id) return false;
+    pendingDisplaySource = { id, withAudio: Boolean(withAudio) };
+    return true;
+  });
+}
+
 async function start() {
   await app.whenReady();
 
+  registerCaptureIpc();
+
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(['media', 'camera', 'microphone', 'display-capture'].includes(permission));
+  });
+
+  // O painel escolhe a fonte antes de chamar getDisplayMedia. Aqui entrega-se
+  // essa fonte e, no Windows, o audio do sistema (loopback) quando pedido.
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    const pending = pendingDisplaySource;
+    pendingDisplaySource = null;
+    if (!pending) {
+      callback({});
+      return;
+    }
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      const source = sources.find((item) => item.id === pending.id);
+      if (!source) {
+        callback({});
+        return;
+      }
+      if (pending.withAudio && process.platform === 'win32') {
+        callback({ video: source, audio: 'loopback' });
+      } else {
+        callback({ video: source });
+      }
+    } catch {
+      callback({});
+    }
   });
 
   const serverPath = app.isPackaged
@@ -58,6 +122,7 @@ async function start() {
     icon: path.join(__dirname, 'fblive.ico'),
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HeaderBar } from './components/HeaderBar';
+import { SourcePicker } from './components/SourcePicker';
 import { TabAlerts } from './components/TabAlerts';
 import { TabConsole } from './components/TabConsole';
 import { TabPreview } from './components/TabPreview';
@@ -321,6 +322,17 @@ export default function App() {
         </div>
       )}
 
+      <SourcePicker
+        open={engine.sourcePickerOpen}
+        loading={engine.sourcePickerLoading}
+        error={engine.sourcePickerError}
+        sources={engine.desktopSources}
+        defaultWithAudio={engine.sourcePickerWithAudio}
+        onRefresh={() => void engine.refreshDesktopSources()}
+        onCancel={engine.cancelSourcePicker}
+        onConfirm={(id, withAudio) => void engine.confirmSourcePicker(id, withAudio)}
+      />
+
       <HeaderBar
         runState={engine.runState}
         elapsedSeconds={engine.elapsedSeconds}
@@ -343,6 +355,7 @@ export default function App() {
             onWebcamChanged={(enabled, devId) => void engine.syncWebcamState(enabled, devId)}
             onSelectScreen={() => void engine.selectScreenSource(true)}
             screenActive={engine.screenActive}
+            screenSourceName={engine.screenSourceName}
             onOverlayFilePicked={handleOverlayFilePicked}
             runState={engine.runState}
             busy={engine.busy}
