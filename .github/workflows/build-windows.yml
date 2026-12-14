@@ -155,6 +155,8 @@ jobs:
           - Som com mais qualidade: 160 kbps e 48 kHz, sem reamostrar duas vezes.
           - Video mais fluido: VP8 no painel, blocos de 250 ms e NVENC com preset de baixa latencia.
           - A consola mostra o servidor RTMPS usado e porque falhou um envio.
+          - Envio mais resistente: ate 3 tentativas com dados novos antes de desistir.
+          - Em falha, a consola mostra o estado real do servidor local em /api/health.
           - Cabecalho com a versao e o botao Ver release.
           - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
           - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.

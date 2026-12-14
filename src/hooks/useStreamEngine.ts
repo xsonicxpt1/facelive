@@ -78,7 +78,9 @@ async function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
 ): Promise<LiveSender> {
-  const sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
+  // O corpo de cada tentativa tem o seu proprio controlador. `sink` passa a
+  // apontar para o corpo da tentativa que abrir.
+  let sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
     controller: null,
   };
   let closed = false;
@@ -97,16 +99,7 @@ async function openLiveSender(
     resolveEnded = resolve;
   });
 
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      sink.controller = c;
-    },
-    cancel() {
-      closed = true;
-    },
-  });
-
-  const abort = new AbortController();
+  let abort = new AbortController();
   const query = new URLSearchParams({
     key: cfg.stream_key.trim(),
     resolution: cfg.resolution,
@@ -135,35 +128,101 @@ async function openLiveSender(
   }
   await prepare.json().catch(() => null);
 
-  let response: Response;
   // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
   // pode demorar com o corpo em streaming. Nao deixa o painel preso.
-  const responseTimer = window.setTimeout(() => abort.abort(), 25000);
-  try {
-    response = await fetch(`/api/live/stream?${query.toString()}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body,
-      duplex: 'half',
-      signal: abort.signal,
-    } as RequestInit);
-  } catch (err) {
-    window.clearTimeout(responseTimer);
-    const cortado = abort.signal.aborted;
-    const detalhe = err instanceof Error ? err.message : String(err);
+  // Uma falha de rede antes de enviar dados nao estraga as tentativas: cada
+  // uma leva um corpo novo. Antivirus, VPN e firewall deixam passar a segunda.
+  const streamUrl = `/api/live/stream?${query.toString()}`;
+  let response: Response | null = null;
+  let motivo = '';
+  for (let attempt = 1; attempt <= 3 && !response; attempt += 1) {
+    if (attempt > 1) {
+      callbacks.onLog(
+        `[LIVE] A repetir a ligacao ao servidor local (tentativa ${attempt} de 3)...`,
+        'warning',
+      );
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, attempt === 2 ? 600 : 1800);
+      });
+      if (closed) break;
+    }
+
+    const attemptSink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
+      controller: null,
+    };
+    const attemptAbort = new AbortController();
+    const attemptBody = new ReadableStream<Uint8Array>({
+      start(c) {
+        attemptSink.controller = c;
+      },
+      cancel() {
+        closed = true;
+      },
+    });
+    const attemptTimer = window.setTimeout(() => attemptAbort.abort(), 25000);
+
+    try {
+      const opened = await fetch(streamUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: attemptBody,
+        duplex: 'half',
+        signal: attemptAbort.signal,
+      } as RequestInit);
+      window.clearTimeout(attemptTimer);
+      sink = attemptSink;
+      abort = attemptAbort;
+      response = opened;
+    } catch (err) {
+      window.clearTimeout(attemptTimer);
+      const cortado = attemptAbort.signal.aborted;
+      motivo = cortado
+        ? 'o servidor local nao respondeu em 25 s'
+        : err instanceof Error
+          ? `${err.name}: ${err.message}`
+          : String(err);
+      callbacks.onLog(`[LIVE] Envio recusado antes de comecar: ${motivo}`, 'error');
+      // Um limite de tempo esgotado nao melhora com nova tentativa.
+      if (cortado) break;
+    }
+  }
+
+  if (!response) {
+    // Mostra o estado real do servidor local. Se responde ao /api/health, a
+    // app esta viva e o problema esta na ligacao de envio, nao no programa.
+    let saude = 'nao responde';
+    try {
+      const health = await fetch('/api/health', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(6000),
+      });
+      const dados = (await health.json().catch(() => null)) as {
+        ffmpegAvailable?: boolean;
+      } | null;
+      saude = !health.ok
+        ? `responde com HTTP ${health.status}`
+        : dados && dados.ffmpegAvailable === false
+          ? 'responde, mas sem FFmpeg'
+          : 'responde';
+    } catch {
+      saude = 'nao responde';
+    }
     callbacks.onLog(
-      `[LIVE] Envio recusado antes de comecar: ${
-        cortado ? 'o servidor local nao respondeu em 25 s' : detalhe
-      }`,
-      'error',
+      `[LIVE] Servidor local ${saude} em /api/health.`,
+      saude.startsWith('responde') ? 'info' : 'error',
     );
+
+    if (motivo === 'o servidor local nao respondeu em 25 s') {
+      throw new Error(
+        'O servidor local nao abriu o envio em 25 s. O FFmpeg pode estar bloqueado pelo antivirus ou ocupado.',
+      );
+    }
     throw new Error(
-      cortado
-        ? 'O servidor local nao abriu o envio em 25 s. O FFmpeg pode estar bloqueado pelo antivirus ou ocupado.'
-        : 'Nao foi possivel falar com o servidor local. Feche e abra a app e tente outra vez.',
+      saude === 'nao responde'
+        ? 'Nao foi possivel falar com o servidor local. Feche e abra a app e tente outra vez.'
+        : `O servidor local responde, mas recusou a ligacao de envio (${motivo}). Feche e abra a app e tente outra vez.`,
     );
   }
-  window.clearTimeout(responseTimer);
 
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as { error?: string } | null;
