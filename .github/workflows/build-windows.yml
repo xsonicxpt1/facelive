@@ -147,6 +147,8 @@ jobs:
           $titulo = "FB Live Streamer - Windows"
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $notas = @"
+          ![FB Live Streamer](https://github.com/xsonicxpt1/facelive/raw/main/docs/print.png)
+
           FB Live Streamer $version para Windows.
 
           - Modo Stream Key: a app funciona sem Access Token, so com a Stream Key do Live Producer.
