@@ -153,6 +153,50 @@ function registerCaptureIpc() {
   });
 }
 
+let autoUpdaterRef = null;
+
+// Verificacao pedida pelo botao do cabecalho. Devolve o resultado em vez de
+// esperar pelos avisos da janela.
+function verificarAtualizacoesAgora() {
+  if (!app.isPackaged) {
+    return Promise.resolve({
+      status: 'error',
+      message: 'A verificacao so funciona na app instalada.',
+    });
+  }
+  const autoUpdater = autoUpdaterRef;
+  if (!autoUpdater) {
+    return Promise.resolve({ status: 'error', message: 'O modulo de atualizacao nao arrancou.' });
+  }
+  return new Promise((resolve) => {
+    let acabou = false;
+    let tempo = null;
+    const fim = (resultado) => {
+      if (acabou) return;
+      acabou = true;
+      if (tempo) clearTimeout(tempo);
+      autoUpdater.removeListener('update-available', aoHaverVersaoNova);
+      autoUpdater.removeListener('update-not-available', aoEstarAtualizado);
+      autoUpdater.removeListener('error', aoFalhar);
+      resolve(resultado);
+    };
+    const aoHaverVersaoNova = (info) =>
+      fim({ status: 'available', version: String((info && info.version) || '') });
+    const aoEstarAtualizado = (info) =>
+      fim({ status: 'current', version: String((info && info.version) || '') });
+    const aoFalhar = (err) =>
+      fim({ status: 'error', message: (err && err.message) || 'falha desconhecida' });
+
+    tempo = setTimeout(() => fim({ status: 'error', message: 'Sem resposta em 15 s.' }), 15000);
+    autoUpdater.once('update-available', aoHaverVersaoNova);
+    autoUpdater.once('update-not-available', aoEstarAtualizado);
+    autoUpdater.once('error', aoFalhar);
+    autoUpdater.checkForUpdates().catch(aoFalhar);
+  });
+}
+
+ipcMain.handle('fblive:check-updates', () => verificarAtualizacoesAgora());
+
 // Atualizacao automatica pela release "portable" do GitHub. Verifica ao abrir
 // e a cada 6 horas, descarrega em segundo plano e instala ao fechar a app.
 function iniciarAtualizacoes(window) {
@@ -167,6 +211,7 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdaterRef = autoUpdater;
 
   // O repositorio e privado: sem token o GitHub responde 404. O token pode vir
   // da variavel de ambiente FB_UPDATE_TOKEN (leitura apenas dos releases).

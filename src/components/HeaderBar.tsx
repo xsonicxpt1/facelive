@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, RefreshCw } from 'lucide-react';
 import { APP_VERSION, type AppTab, type StreamRunState, type StreamStats } from '../types/streamer';
 import { formatDuration, formatStreamStats } from '../utils/streamHelpers';
 
@@ -8,6 +8,8 @@ interface HeaderBarProps {
   stats: StreamStats | null;
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
+  checkingUpdates: boolean;
+  onCheckUpdates: () => void;
 }
 
 const RELEASE_URL = 'https://github.com/xsonicxpt1/facelive/releases/tag/portable';
@@ -25,6 +27,8 @@ export function HeaderBar({
   stats,
   activeTab,
   onSelectTab,
+  checkingUpdates,
+  onCheckUpdates,
 }: HeaderBarProps) {
   const isRunning = runState !== 'stopped';
   const { text: statsText, overloaded } = isRunning
@@ -58,6 +62,16 @@ export function HeaderBar({
         </div>
 
         <div className="flex items-center gap-4 text-sm">
+          <button
+            type="button"
+            onClick={onCheckUpdates}
+            disabled={checkingUpdates}
+            title="Verificar agora se ha versao nova"
+            className="text-xs font-semibold text-[#b5b5c0] hover:text-white bg-[#21212a] hover:bg-[#2a2a35] border border-white/5 rounded-md px-2.5 py-1.5 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
+            {checkingUpdates ? 'A verificar...' : 'Verificar atualizacoes'}
+          </button>
           <a
             href={RELEASE_URL}
             target="_blank"

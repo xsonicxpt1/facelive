@@ -35,6 +35,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('stream');
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [footerText, setFooterText] = useState('Pronto.');
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [envProblems, setEnvProblems] = useState<string[]>([]);
   const [toastText, setToastText] = useState('');
   const [uploadTesting, setUploadTesting] = useState(false);
@@ -70,6 +71,42 @@ export default function App() {
       return next.length > 1500 ? next.slice(next.length - 1100) : next;
     });
   }, []);
+
+  // Botao do cabecalho: verifica agora e escreve o resultado na consola.
+  const handleCheckUpdates = useCallback(async () => {
+    if (!window.updates?.check) {
+      appendLog('[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.', 'warning');
+      return;
+    }
+    setCheckingUpdates(true);
+    appendLog('[UPDATE] A verificar se ha versao nova...', 'info');
+    try {
+      const resultado = await window.updates.check();
+      if (resultado.status === 'available') {
+        appendLog(
+          `[UPDATE] Versao nova: ${resultado.version}. A descarregar em segundo plano.`,
+          'info',
+        );
+        setFooterText(`Versao nova ${resultado.version} a descarregar.`);
+      } else if (resultado.status === 'current') {
+        appendLog(
+          `[UPDATE] Ja tem a versao mais recente (${resultado.version || APP_VERSION}).`,
+          'info',
+        );
+        setFooterText('Ja tem a versao mais recente.');
+      } else {
+        appendLog(`[UPDATE] Falha ao verificar: ${resultado.message || 'erro desconhecido'}`, 'error');
+        setFooterText('Falha ao verificar atualizacoes.');
+      }
+    } catch (err) {
+      appendLog(
+        `[UPDATE] Falha ao verificar: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, [appendLog]);
 
   const engine = useStreamEngine({
     getConfig,
@@ -512,6 +549,8 @@ export default function App() {
         stats={engine.stats}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        checkingUpdates={checkingUpdates}
+        onCheckUpdates={() => void handleCheckUpdates()}
       />
 
       <main className="flex-1 mx-4 my-2 bg-[#17171d] border border-white/5 rounded-2xl p-4 sm:p-5 flex flex-col min-h-0">

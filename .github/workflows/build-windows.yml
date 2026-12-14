@@ -164,6 +164,7 @@ jobs:
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.
           - Atualizacao automatica: a app instalada ve a versao nova nesta release, descarrega so a diferenca e instala ao fechar.
+          - Botao Verificar atualizacoes no cabecalho: verifica na hora e escreve o resultado na consola.
           - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
           - A live grava tambem um MP4 na pasta Videos do Windows, na mesma codificacao do envio.
           - Cabecalho com a versao e o botao Ver release.

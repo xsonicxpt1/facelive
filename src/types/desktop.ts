@@ -23,9 +23,21 @@ export interface SecretStoreApi {
   save: (payload: SecretPair) => Promise<{ ok: boolean }>;
 }
 
+// Resultado do botao "Verificar atualizacoes" do cabecalho.
+export interface UpdateCheckResult {
+  status: 'available' | 'current' | 'error';
+  version?: string;
+  message?: string;
+}
+
+export interface UpdatesApi {
+  check: () => Promise<UpdateCheckResult>;
+}
+
 declare global {
   interface Window {
     desktop?: DesktopApi;
     secrets?: SecretStoreApi;
+    updates?: UpdatesApi;
   }
 }

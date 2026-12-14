@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld('desktop', {
 
 // Chaves da live no armazenamento seguro do Windows. O renderer so recebe
 // texto simples quando o sistema consegue cifrar.
+// Verificacao de atualizacoes pedida pelo botao do cabecalho.
+contextBridge.exposeInMainWorld('updates', {
+  check: () => ipcRenderer.invoke('fblive:check-updates'),
+});
+
 contextBridge.exposeInMainWorld('secrets', {
   isAvailable: () => ipcRenderer.invoke('secrets:available'),
   load: () => ipcRenderer.invoke('secrets:load'),
