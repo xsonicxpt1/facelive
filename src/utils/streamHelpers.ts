@@ -84,6 +84,12 @@ export function loadConfig(): StreamerConfig {
     base.overlay_color = /^#[0-9a-fA-F]{6}$/.test(String(base.overlay_color))
       ? base.overlay_color
       : '#2f6fed';
+    base.waiting_enabled = Boolean(base.waiting_enabled);
+    base.waiting_minutes = clampRange(base.waiting_minutes, 1, 120, 5);
+    base.waiting_text =
+      typeof base.waiting_text === 'string' && base.waiting_text.trim()
+        ? base.waiting_text.slice(0, 40)
+        : DEFAULT_CONFIG.waiting_text;
     base.api_advanced = Boolean(base.api_advanced);
     if (!base.alert_sound) {
       base.alert_sound = DEFAULT_ALERT_SOUND_LABEL;

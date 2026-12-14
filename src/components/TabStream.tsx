@@ -698,6 +698,45 @@ export function TabStream({
           )}
         </div>
 
+        {/* Cena de espera antes da captura */}
+        <div className="bg-[#15151b] rounded-xl p-3 border border-white/5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">Cena de espera</span>
+            <label className="flex items-center gap-1.5 text-[11px] text-[#d5d5dd] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.waiting_enabled}
+                onChange={(e) => onChangeConfig('waiting_enabled', e.target.checked)}
+                className="accent-[#2f6fed] cursor-pointer"
+              />
+              Ligada
+            </label>
+          </div>
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+            Enquanto não há imagem do ecrã, a cena mostra o título e uma contagem decrescente. A
+            imagem do jogo entra assim que a captura começa.
+          </p>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-[#9a9aa5]">Minutos</span>
+            <input
+              type="number"
+              min={1}
+              max={120}
+              value={config.waiting_minutes}
+              onChange={(e) => onChangeConfig('waiting_minutes', Number(e.target.value) || 1)}
+              className="w-16 bg-[#25252e] border border-white/10 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-[#2f6fed]"
+            />
+          </div>
+          <input
+            type="text"
+            value={config.waiting_text}
+            maxLength={40}
+            onChange={(e) => onChangeConfig('waiting_text', e.target.value)}
+            placeholder="A live começa em"
+            className="w-full bg-[#25252e] border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white placeholder-[#767684] focus:outline-none focus:border-[#2f6fed]"
+          />
+        </div>
+
         <button
           type="button"
           onClick={onRefreshDevices}

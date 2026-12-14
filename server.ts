@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -40,6 +41,39 @@ const LIVE_KEY_RE = /^[A-Za-z0-9._~-]{8,300}$/;
 const GRAPH_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const encoderProbeCache = new Map<string, boolean>();
 let activeLive: ChildProcessWithoutNullStreams | null = null;
+
+// Ultimo pedido de envio de live. Serve para o painel explicar uma falha sem
+// adivinhar: se o pedido chegou ao servidor e se o FFmpeg arrancou.
+interface LastStreamAttempt {
+  status: 'recebido' | 'recusado' | 'a-enviar' | 'fechado';
+  receivedAt: number;
+  ffmpegAt: number | null;
+  endedAt: number | null;
+  endCode: number | null;
+  clientAborted: boolean;
+  reason: string;
+  keyLength: number;
+}
+let lastStream: LastStreamAttempt | null = null;
+
+function startStreamAttempt(keyLength: number): LastStreamAttempt {
+  lastStream = {
+    status: 'recebido',
+    receivedAt: Date.now(),
+    ffmpegAt: null,
+    endedAt: null,
+    endCode: null,
+    clientAborted: false,
+    reason: '',
+    keyLength,
+  };
+  return lastStream;
+}
+
+function recusarStream(diagnostico: LastStreamAttempt, error: string): void {
+  diagnostico.status = 'recusado';
+  diagnostico.reason = error;
+}
 
 function ffmpegBinary(): string {
   if (process.env.FFMPEG) {
@@ -91,10 +125,31 @@ async function encoderAvailable(codec: string): Promise<boolean> {
   }
 }
 
+// Ficheiro MP4 da live, na pasta de videos do utilizador. Os editores abrem
+// MP4; o WebM do painel nao serve para editar.
+function liveRecordFile(): string {
+  const base =
+    (process.env.FBLIVE_RECORD_DIR || '').trim() || path.join(os.homedir(), 'Videos');
+  let dir = base;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    // Sem permissao para a pasta dos videos: grava ao lado da app.
+    dir = process.cwd();
+  }
+  const dois = (n: number) => String(n).padStart(2, '0');
+  const agora = new Date();
+  const nome = `FB Live ${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(
+    agora.getDate(),
+  )} ${dois(agora.getHours())}-${dois(agora.getMinutes())}-${dois(agora.getSeconds())}.mp4`;
+  return path.join(dir, nome);
+}
+
 function buildLiveArgs(
   key: string,
   profile: { fps: number; bitrate: number; gop: number },
   codec: string,
+  recordFile?: string | null,
 ): string[] {
   const args = [
     '-hide_banner',
@@ -136,15 +191,30 @@ function buildLiveArgs(
     '48000',
     '-ac',
     '2',
-    '-f',
-    'flv',
-    // Envia cada bloco logo que fica pronto, em vez de juntar em memoria.
-    '-flush_packets',
-    '1',
-    '-flvflags',
-    'no_duration_filesize',
-    `${RTMPS_BASE}/${key}`,
   );
+
+  if (!recordFile) {
+    args.push(
+      '-f',
+      'flv',
+      // Envia cada bloco logo que fica pronto, em vez de juntar em memoria.
+      '-flush_packets',
+      '1',
+      '-flvflags',
+      'no_duration_filesize',
+      `${RTMPS_BASE}/${key}`,
+    );
+    return args;
+  }
+
+  // Uma so codificacao, dois destinos: o Facebook e o ficheiro MP4.
+  // O tee manda os mesmos dados para os dois. Se o ficheiro falhar, a live
+  // continua (onfail=ignore).
+  const destinos = [
+    `[f=flv:flush_packets=1:flvflags=no_duration_filesize]${RTMPS_BASE}/${key}`,
+    `[f=mp4:movflags=+faststart:onfail=ignore]${recordFile}`,
+  ];
+  args.push('-map', '0:v', '-map', '0:a', '-f', 'tee', destinos.join('|'));
 
   return args;
 }
@@ -370,7 +440,8 @@ async function createAppServer(): Promise<void> {
 
   app.get('/api/health', async (_req: Request, res: Response) => {
     const health = await checkServerFfmpeg();
-    res.json(health);
+    // O ultimo pedido de envio vai junto: o painel explica uma falha com dados.
+    res.json({ ...health, lastStream });
   });
 
   // Upload speed test endpoint (measures real browser -> server upload throughput)
@@ -393,18 +464,25 @@ async function createAppServer(): Promise<void> {
   // publica em RTMPS. A resposta e NDJSON (starting, log, end) para o painel
   // mostrar o estado e os erros sem esperar pelo fim da live.
   app.post('/api/live/stream', async (req: Request, res: Response) => {
+    // Regista a chegada do pedido antes de qualquer validacao. Assim o painel
+    // sabe se a falha foi no browser ou no servidor.
+    const diagnostico = startStreamAttempt(String(req.query.key || '').trim().length);
+
     const key = String(req.query.key || '').trim();
     if (!LIVE_KEY_RE.test(key)) {
+      recusarStream(diagnostico, 'Stream Key invalida.');
       res.status(400).json({ ok: false, error: 'Stream Key invalida.' });
       return;
     }
     if (activeLive) {
+      recusarStream(diagnostico, 'Ja existe uma transmissao ativa.');
       res.status(409).json({ ok: false, error: 'Ja existe uma transmissao ativa.' });
       return;
     }
 
     const health = await checkServerFfmpeg();
     if (!health.ffmpegAvailable) {
+      recusarStream(diagnostico, 'FFmpeg nao encontrado.');
       res.status(503).json({
         ok: false,
         error: 'FFmpeg nao encontrado. O envio RTMPS precisa do FFmpeg.',
@@ -427,6 +505,9 @@ async function createAppServer(): Promise<void> {
       res.write(`${JSON.stringify(payload)}\n`);
     };
 
+    // A mesma codificacao vai para o Facebook e para o ficheiro MP4.
+    const recordFile = liveRecordFile();
+
     send({
       type: 'starting',
       encoder: codec,
@@ -434,9 +515,15 @@ async function createAppServer(): Promise<void> {
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
+      // Onde fica o ficheiro da live. O painel mostra o caminho na consola.
+      record: recordFile,
     });
 
-    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec), { windowsHide: true });
+    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, recordFile), {
+      windowsHide: true,
+    });
+    diagnostico.ffmpegAt = Date.now();
+    diagnostico.status = 'a-enviar';
     activeLive = ff;
     ff.stdout.resume();
     ff.stdin.on('error', () => {
@@ -460,6 +547,11 @@ async function createAppServer(): Promise<void> {
     const finish = (ok: boolean, detail?: string) => {
       if (finished) return;
       finished = true;
+      diagnostico.status = 'fechado';
+      diagnostico.endedAt = Date.now();
+      if (!ok) {
+        diagnostico.reason = detail || 'O FFmpeg terminou.';
+      }
       if (activeLive === ff) {
         activeLive = null;
       }
@@ -467,10 +559,26 @@ async function createAppServer(): Promise<void> {
         emitLine(stderrBuf);
         stderrBuf = '';
       }
+      // Sem imagem nao ha video: nao deixa um MP4 vazio na pasta.
+      if (!ok) {
+        try {
+          if (fs.existsSync(recordFile) && fs.statSync(recordFile).size < 1024) {
+            fs.unlinkSync(recordFile);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
       send(
         ok
-          ? { type: 'end', ok: true }
-          : { type: 'end', ok: false, error: detail || 'O FFmpeg terminou.' },
+          ? { type: 'end', ok: true, code: diagnostico.endCode }
+          : {
+              type: 'end',
+              ok: false,
+              error: detail || 'O FFmpeg terminou.',
+              code: diagnostico.endCode,
+            },
       );
       res.end();
     };
@@ -487,6 +595,7 @@ async function createAppServer(): Promise<void> {
     });
 
     ff.on('close', (code) => {
+      diagnostico.endCode = code;
       if (code === 0) {
         finish(true);
       } else {
@@ -499,6 +608,7 @@ async function createAppServer(): Promise<void> {
     // Se o painel perder a ligacao, fecha o FFmpeg depressa para a primeira
     // tentativa de reconexao (2 s) nao encontrar a live antiga ativa.
     req.on('aborted', () => {
+      diagnostico.clientAborted = true;
       ff.stdin.end();
       setTimeout(() => {
         if (activeLive === ff) {
@@ -509,6 +619,7 @@ async function createAppServer(): Promise<void> {
 
     res.on('close', () => {
       if (!finished) {
+        diagnostico.clientAborted = true;
         ff.stdin.end();
         setTimeout(() => {
           if (activeLive === ff) {

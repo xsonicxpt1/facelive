@@ -155,9 +155,12 @@ jobs:
           - Som com mais qualidade: 160 kbps e 48 kHz, sem reamostrar duas vezes.
           - Video mais fluido: VP8 no painel, blocos de 250 ms e NVENC com preset de baixa latencia.
           - A consola mostra o servidor RTMPS usado e porque falhou um envio.
-          - Envio mais resistente: ate 3 tentativas com dados novos antes de desistir.
           - Em falha, a consola mostra o estado real do servidor local em /api/health.
+          - Diagnostico do arranque: a consola diz se o servidor recebeu o pedido e quando o FFmpeg arrancou.
+          - Resumo no fim da live: duracao, fps e bitrate medios, quedas, codigo do FFmpeg e ficheiro MP4.
+          - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
+          - A live grava tambem um MP4 na pasta Videos do Windows, na mesma codificacao do envio.
           - Cabecalho com a versao e o botao Ver release.
           - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
           - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.

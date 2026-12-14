@@ -1,7 +1,7 @@
 import type { OverlayPresetId } from '../utils/overlayPresets';
 
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.2.4';
+export const APP_VERSION = '1.2.5';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
@@ -92,6 +92,11 @@ export interface StreamerConfig {
   overlay_presets: OverlayPresetId[];
   overlay_text: string;
   overlay_color: string;
+  // Cena de espera: aparece antes de a captura arrancar, com contagem
+  // decrescente. Desenhada na mesma cena, sem ficheiros.
+  waiting_enabled: boolean;
+  waiting_minutes: number;
+  waiting_text: string;
   resolution: string;
   encoder: string;
   output_mode: 'live' | 'file';
@@ -139,6 +144,9 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   overlay_presets: [],
   overlay_text: '',
   overlay_color: '#2f6fed',
+  waiting_enabled: false,
+  waiting_minutes: 5,
+  waiting_text: 'A live começa em',
   resolution: DEFAULT_RESOLUTION,
   encoder: DEFAULT_ENCODER,
   output_mode: 'live',

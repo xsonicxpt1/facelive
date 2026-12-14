@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.4 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.5 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.4** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.5** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -159,11 +159,26 @@ O overlay PNG do cartão **Overlay na Cena** é independente e pode ficar ligado
 
 **Esperado:** os overlays escolhidos aparecem por cima do jogo na pré-visualização. O banner de alerta fica sempre por cima de tudo.
 
+### Cena de espera
+
+No cartão **Cena de espera**, marque **Ligada** e escolha os **Minutos**. O **texto** é o título que aparece na cena.
+
+Enquanto não há imagem do ecrã, a cena mostra esse título e uma contagem decrescente, por exemplo `A live começa em 4 min 55 s`. A contagem começa quando a cena arranca (pré-visualização, live, gravação ou **Testar tudo**) e desaparece assim que a captura do ecrã entra.
+
+Com a espera desligada, a cena mostra o texto de aviso **Cena sem captura de ecrã — clique em "Escolher Ecrã / Jogo"**.
+
+**Esperado:** com **Ligada** marcada e sem captura, a cena mostra o título e o tempo a descer. Ao escolher o ecrã, a imagem do jogo substitui a contagem.
+
 ### Ficheiro de gravação
 
+- Esta caixa só vale para o botão **Gravar** (gravação sem Facebook).
 - O nome predefinido é `teste_stream.webm`.
 - O botão da pasta muda o nome para `gravacao_live.webm` ou repõe `teste_stream.webm`.
 - Na gravação, o ficheiro é descarregado quando clica em **Parar Gravação**.
+
+Durante a live, a app grava também um **MP4** na pasta **Vídeos** do Windows, com o nome `FB Live <data> <hora>.mp4`. Usa a mesma imagem e o mesmo áudio que vão para o Facebook, numa só codificação. A consola mostra o caminho completo ao iniciar e ao parar.
+
+O MP4 fica completo quando a live termina bem. Se a app for fechada à força, o ficheiro do momento pode não abrir.
 
 ### Qualidade e codificador
 
@@ -286,6 +301,13 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps médio, bitrate médio, quedas de imagem, código de saída do FFmpeg e o ficheiro MP4.
+
+- `[LIVE] Resumo: 12 min 34 s, 59.8 fps, 3420 kbps, 12 quedas de imagem. FFmpeg: codigo 0. MP4: C:\Users\...\Videos\FB Live 2026-12-14 03-05-12.mp4`
+- No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo.
+
+**Quedas de imagem** contam os frames que a cena devia ter desenhado e não desenhou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
+
 O atalho **F9** inicia ou para a live quando a janela está focada.
 
 ### Se a live não aparecer
@@ -295,7 +317,11 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - **FFmpeg nao encontrado:** use o zip portátil mais recente. O FFmpeg vai em `resources\ffmpeg.exe`.
 - **Connection refused / timeout:** confirme a internet. O Facebook usa a porta 443.
 - **Codificador falhou:** escolha **CPU (libx264)** e tente outra vez.
-- **"Nao foi possivel falar com o servidor local" ou "nao abriu o envio em 25 s":** a app ja tenta ligar 3 vezes antes de desistir. Se voltar, veja a consola: a linha `[LIVE] Envio recusado antes de comecar` mostra o motivo real e a linha `[LIVE] Servidor local ... em /api/health` mostra se o servidor local responde. Se responder, o problema esta na ligacao de envio, nao no programa. O antivirus pode bloquear o FFmpeg; exclua a pasta da app da verificação.
+- **"Nao foi possivel falar com o servidor local" ou "nao abriu o envio em 25 s":** a app faz uma tentativa de envio. Se falhar, veja a consola:
+  - `[LIVE] Envio recusado antes de comecar: <motivo> (<ms> ms)` mostra o erro e quanto tempo durou o pedido.
+  - `[LIVE] Servidor local ... em /api/health` mostra se o servidor local responde.
+  - `[LIVE] Diagnostico: ...` diz onde a falha ficou. Se disser "o servidor nao recebeu o pedido de envio", a falha está entre o painel e o servidor (antivirus, VPN, firewall). Se disser que o pedido chegou e o FFmpeg arrancou, o problema está depois disso.
+  O antivirus pode bloquear o FFmpeg; exclua a pasta da app da verificação.
 - A latência normal é de 3 a 10 segundos.
 
 ## 9. Separador Consola/Logs

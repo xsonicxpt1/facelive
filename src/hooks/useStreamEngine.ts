@@ -70,16 +70,68 @@ interface LiveSenderCallbacks {
 interface LiveSender {
   push: (blob: Blob) => void;
   stop: () => Promise<void>;
+  // Codigo de saida do FFmpeg e ficheiro MP4 da live, para o resumo do fim.
+  exitCode?: () => number | null;
+  recordFile?: () => string;
+}
+
+// Cena de espera: fundo, titulo e contagem decrescente. Aparece enquanto nao ha
+// imagem do ecra, para a live nao abrir num ecra preto.
+function desenharEspera(
+  ctx: CanvasRenderingContext2D,
+  profile: ResolutionProfile,
+  cfg: StreamerConfig,
+  alvoMs: number,
+): void {
+  const grad = ctx.createLinearGradient(0, 0, profile.width, profile.height);
+  grad.addColorStop(0, '#11131a');
+  grad.addColorStop(1, '#1d2230');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, profile.width, profile.height);
+
+  const restanteMs = alvoMs > 0 ? Math.max(0, alvoMs - Date.now()) : 0;
+  const totalSeg = Math.ceil(restanteMs / 1000);
+  const minutos = Math.floor(totalSeg / 60);
+  const segundos = totalSeg % 60;
+  const contagem =
+    alvoMs <= 0
+      ? 'a seguir'
+      : minutos > 0
+        ? `${minutos} min ${String(segundos).padStart(2, '0')} s`
+        : `${segundos} s`;
+  const titulo = (cfg.waiting_text || '').trim() || 'A live começa em';
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold ${Math.round(profile.width * 0.045)}px system-ui, sans-serif`;
+  ctx.fillText(titulo, profile.width / 2, profile.height / 2 - profile.height * 0.09);
+  ctx.fillStyle = cfg.overlay_color || '#2f6fed';
+  ctx.font = `bold ${Math.round(profile.width * 0.11)}px system-ui, sans-serif`;
+  ctx.fillText(contagem, profile.width / 2, profile.height / 2 + profile.height * 0.07);
+  ctx.fillStyle = '#8a8a95';
+  ctx.font = `${Math.round(profile.width * 0.018)}px system-ui, sans-serif`;
+  ctx.fillText(
+    'A imagem do ecra entra quando a captura comecar.',
+    profile.width / 2,
+    profile.height * 0.88,
+  );
+}
+
+// Duracao legivel no resumo: '5 min 12 s' ou '1 h 3 min 9 s'.
+function formatarDuracao(segundos: number): string {
+  const h = Math.floor(segundos / 3600);
+  const m = Math.floor((segundos % 3600) / 60);
+  const s = segundos % 60;
+  if (h > 0) return `${h} h ${m} min ${s} s`;
+  if (m > 0) return `${m} min ${s} s`;
+  return `${s} s`;
 }
 
 interface LiveSenderHandle extends LiveSender {
   // Resolve quando o servidor confirma que o FFmpeg arrancou.
   started: Promise<void>;
 }
-
-// Blocos guardados para repetir numa tentativa nova: 64 blocos de 250 ms
-// cobrem 16 s, que chega para o arranque.
-const REPLAY_MAX_CHUNKS = 64;
 
 // Envia o WebM do MediaRecorder para o servidor local, que o publica em RTMPS
 // com o FFmpeg. A resposta do servidor e NDJSON: starting, log e end.
@@ -90,15 +142,20 @@ function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
 ): LiveSenderHandle {
-  // Corpo da tentativa aberta. `sink` so aponta para ele enquanto o pedido corre.
+  // Corpo do pedido. `sink` so aponta para ele enquanto o pedido corre.
   let sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } | null = null;
   let closed = false;
   let stopping = false;
   let started = false;
 
-  // Inicio do ficheiro WebM. Volta a entrar no corpo em cada tentativa nova,
-  // para o FFmpeg receber um ficheiro valido depois de uma falha.
-  const replay: Uint8Array[] = [];
+  // Primeiros blocos do gravador, guardados ate o corpo existir. Assim o
+  // pedido nao abre vazio a espera de dados.
+  const pending: Uint8Array[] = [];
+
+  // Ficheiro MP4 da live, no PC. O servidor diz onde ficou.
+  let recordFile = '';
+  // Codigo de saida do FFmpeg, para o resumo do fim.
+  let endCode: number | null = null;
 
   let resolveStarted: () => void = () => {};
   let rejectStarted: (err: Error) => void = () => {};
@@ -126,9 +183,11 @@ function openLiveSender(
   // corpo pela ordem do MediaRecorder, assim que o corpo existir.
   const writer = createOrderedBlobWriter((chunk) => {
     if (closed) return;
-    if (!started && replay.length < REPLAY_MAX_CHUNKS) replay.push(chunk);
     const controller = sink?.controller;
-    if (!controller) return;
+    if (!controller) {
+      pending.push(chunk);
+      return;
+    }
     try {
       controller.enqueue(chunk);
     } catch {
@@ -163,6 +222,9 @@ function openLiveSender(
       endedPromise,
       new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
     ]);
+    if (recordFile) {
+      callbacks.onLog(`[LIVE] Gravacao MP4 guardada: ${recordFile}`, 'info');
+    }
     abort.abort();
     await openLoop.catch(() => {});
   };
@@ -205,82 +267,77 @@ function openLiveSender(
     }
     await prepare.json().catch(() => null);
 
-    // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
-    // pode demorar. Nao deixa o painel preso.
-    // Uma falha de rede antes de enviar dados nao estraga as tentativas: cada
-    // uma leva um corpo novo com o inicio do ficheiro. Antivirus, VPN e
-    // firewall deixam passar a segunda.
+    // Um pedido so. Se o servidor recusar (sem FFmpeg, live ativa, chave
+    // invalida), a resposta pode demorar; o limite de 25 s evita prender o
+    // painel. O corpo ja leva a fila dos primeiros blocos.
     let response: Response | null = null;
     let motivo = '';
-    for (let attempt = 1; attempt <= 3 && !response && !closed; attempt += 1) {
-      if (attempt > 1) {
-        callbacks.onLog(
-          `[LIVE] A repetir a ligacao ao servidor local (tentativa ${attempt} de 3)...`,
-          'warning',
-        );
-        await new Promise<void>((resolve) => {
-          window.setTimeout(resolve, attempt === 2 ? 600 : 1800);
-        });
-        if (closed) return;
-      }
 
-      const attemptSink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
-        controller: null,
-      };
-      const attemptAbort = new AbortController();
-      const attemptBody = new ReadableStream<Uint8Array>({
-        start(c) {
-          attemptSink.controller = c;
-        },
-        cancel() {
-          // So esta tentativa foi cortada. O ciclo decide se repete.
-          attemptSink.controller = null;
-          if (sink === attemptSink) sink = null;
-        },
-      });
-      // O corpo comeca com o que ficou na fila: o inicio do ficheiro WebM.
-      if (attemptSink.controller) {
-        for (const chunk of replay) {
-          try {
-            attemptSink.controller.enqueue(chunk);
-          } catch {
-            break;
-          }
-        }
-      }
-      sink = attemptSink;
-      const attemptTimer = window.setTimeout(() => attemptAbort.abort(), 25000);
-
+    const bodySink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
+      controller: null,
+    };
+    const bodyAbort = new AbortController();
+    const bodyStream = new ReadableStream<Uint8Array>({
+      start(c) {
+        bodySink.controller = c;
+      },
+      cancel() {
+        // O pedido foi cortado do outro lado.
+        bodySink.controller = null;
+        if (sink === bodySink) sink = null;
+      },
+    });
+    // Entrega o que o gravador ja produziu antes de o corpo existir.
+    for (const chunk of pending) {
       try {
-        const opened = await fetch(streamUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
-          body: attemptBody,
-          duplex: 'half',
-          signal: attemptAbort.signal,
-        } as RequestInit);
-        window.clearTimeout(attemptTimer);
-        abort = attemptAbort;
-        response = opened;
-      } catch (err) {
-        window.clearTimeout(attemptTimer);
-        sink = null;
-        const cortado = attemptAbort.signal.aborted;
-        motivo = cortado
-          ? 'o servidor local nao respondeu em 25 s'
-          : err instanceof Error
-            ? `${err.name}: ${err.message}`
-            : String(err);
-        callbacks.onLog(`[LIVE] Envio recusado antes de comecar: ${motivo}`, 'error');
-        // Um limite de tempo esgotado nao melhora com nova tentativa.
-        if (cortado) break;
+        bodySink.controller?.enqueue(chunk);
+      } catch {
+        break;
       }
+    }
+    pending.length = 0;
+    sink = bodySink;
+    // Hora do pedido. Comparada com a hora do servidor para explicar a falha.
+    const pedidoEm = Date.now();
+    const bodyTimer = window.setTimeout(() => bodyAbort.abort(), 25000);
+
+    try {
+      response = await fetch(streamUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bodyStream,
+        duplex: 'half',
+        signal: bodyAbort.signal,
+      } as RequestInit);
+      window.clearTimeout(bodyTimer);
+      abort = bodyAbort;
+    } catch (err) {
+      window.clearTimeout(bodyTimer);
+      sink = null;
+      motivo = bodyAbort.signal.aborted
+        ? 'o servidor local nao respondeu em 25 s'
+        : err instanceof Error
+          ? `${err.name}: ${err.message}`
+          : String(err);
+      callbacks.onLog(
+        `[LIVE] Envio recusado antes de comecar: ${motivo} (${Date.now() - pedidoEm} ms)`,
+        'error',
+      );
     }
 
     if (!response) {
       // Mostra o estado real do servidor local. Se responde ao /api/health, a
       // app esta viva e o problema esta na ligacao de envio, nao no programa.
       let saude = 'nao responde';
+      let ultimoPedido: {
+        status: string;
+        receivedAt: number;
+        ffmpegAt: number | null;
+        endedAt: number | null;
+        endCode: number | null;
+        clientAborted: boolean;
+        reason: string;
+      } | null = null;
       try {
         const health = await fetch('/api/health', {
           cache: 'no-store',
@@ -288,7 +345,17 @@ function openLiveSender(
         });
         const dados = (await health.json().catch(() => null)) as {
           ffmpegAvailable?: boolean;
+          lastStream?: {
+            status: string;
+            receivedAt: number;
+            ffmpegAt: number | null;
+            endedAt: number | null;
+            endCode: number | null;
+            clientAborted: boolean;
+            reason: string;
+          } | null;
         } | null;
+        ultimoPedido = dados?.lastStream ?? null;
         saude = !health.ok
           ? `responde com HTTP ${health.status}`
           : dados && dados.ffmpegAvailable === false
@@ -301,6 +368,32 @@ function openLiveSender(
         `[LIVE] Servidor local ${saude} em /api/health.`,
         saude.startsWith('responde') ? 'info' : 'error',
       );
+
+      // Diz onde a falha aconteceu: no painel, na chegada ao servidor ou no
+      // arranque do FFmpeg. E o que faltava no caso do "Failed to fetch".
+      const nosso = ultimoPedido && ultimoPedido.receivedAt >= pedidoEm - 2000 ? ultimoPedido : null;
+      if (!nosso) {
+        callbacks.onLog(
+          '[LIVE] Diagnostico: o servidor nao recebeu o pedido de envio. A falha ficou entre o painel e o servidor.',
+          'warning',
+        );
+      } else if (nosso.ffmpegAt) {
+        callbacks.onLog(
+          `[LIVE] Diagnostico: o pedido chegou ao servidor as ${new Date(
+            nosso.receivedAt,
+          ).toLocaleTimeString()} e o FFmpeg arrancou ${nosso.ffmpegAt - nosso.receivedAt} ms depois.`,
+          'info',
+        );
+      } else {
+        callbacks.onLog(
+          `[LIVE] Diagnostico: o pedido chegou ao servidor as ${new Date(
+            nosso.receivedAt,
+          ).toLocaleTimeString()}, mas o FFmpeg nao arrancou (${nosso.status}${
+            nosso.reason ? `: ${nosso.reason}` : ''
+          }).`,
+          'warning',
+        );
+      }
 
       if (motivo === 'o servidor local nao respondeu em 25 s') {
         fail(
@@ -353,6 +446,8 @@ function openLiveSender(
             encoder?: string;
             fallback?: boolean;
             server?: string;
+            record?: string;
+            code?: number;
             level?: string;
             message?: string;
             error?: string;
@@ -364,17 +459,23 @@ function openLiveSender(
           }
           if (event.type === 'starting') {
             window.clearTimeout(startTimer);
-            // A tentativa abriu: daqui em diante so entram dados novos no corpo,
-            // sem repetir o inicio do ficheiro.
-            replay.length = 0;
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
+            if (event.record) {
+              recordFile = event.record;
+              callbacks.onLog(`[LIVE] A gravar a live em MP4: ${recordFile}`, 'info');
+            }
             callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
             if (event.fallback) {
               callbacks.onLog(
                 '[LIVE] O codificador escolhido falhou. Usei CPU (libx264).',
                 'warning',
               );
+            }
+            // Se o servidor demorou, fica registado. Abaixo de 2 s nao vale.
+            const demora = Date.now() - pedidoEm;
+            if (demora > 2000) {
+              callbacks.onLog(`[LIVE] O servidor demorou ${demora} ms a abrir o envio.`, 'warning');
             }
             callbacks.onStarted(encoder);
             started = true;
@@ -385,6 +486,9 @@ function openLiveSender(
               event.level === 'error' ? 'error' : 'warning',
             );
           } else if (event.type === 'end') {
+            if (typeof event.code === 'number') {
+              endCode = event.code;
+            }
             if (!event.ok) {
               endError = event.error || 'O FFmpeg terminou a transmissao.';
             }
@@ -413,7 +517,13 @@ function openLiveSender(
 
   void openLoop;
 
-  return { push, stop, started: startedPromise };
+  return {
+    push,
+    stop,
+    started: startedPromise,
+    exitCode: () => endCode,
+    recordFile: () => recordFile,
+  };
 }
 
 // Leitura do nivel de um analisador do mixer (0 a 1). Devolve null quando
@@ -507,6 +617,10 @@ export function useStreamEngine({
   const framesDrawnRef = useRef<number>(0);
   const statsWindowStartRef = useRef<number>(0);
   const recordedBytesWindowRef = useRef<number>(0);
+  // Somas da sessao para o resumo do fim: frames, bytes, quedas e segundos.
+  const sessionSumRef = useRef({ frames: 0, bytes: 0, lost: 0, seconds: 0 });
+  // Fim da contagem da cena de espera. 0 quando nao ha contagem a correr.
+  const waitingUntilRef = useRef<number>(0);
 
   const watchMicRef = useRef(new SilenceWatcher(LEVEL_SILENCE_SECONDS));
   const watchGameRef = useRef(new SilenceWatcher(LEVEL_SILENCE_GAME_SECONDS));
@@ -841,6 +955,9 @@ export function useStreamEngine({
       const dx = (profile.width - drawW) / 2;
       const dy = (profile.height - drawH) / 2;
       ctx.drawImage(screenVid, dx, dy, drawW, drawH);
+    } else if (cfg.waiting_enabled) {
+      // Sem captura e com a espera ligada: contagem decrescente na cena.
+      desenharEspera(ctx, profile, cfg, waitingUntilRef.current);
     } else {
       const grad = ctx.createLinearGradient(0, 0, profile.width, profile.height);
       grad.addColorStop(0, '#14141c');
@@ -1031,18 +1148,25 @@ export function useStreamEngine({
       window.clearInterval(compositorTimerRef.current);
       compositorTimerRef.current = null;
     }
+    // Sem cena a correr nao ha contagem.
+    waitingUntilRef.current = 0;
   }, []);
 
   const startCompositorLoop = useCallback(
     (fps: number) => {
       stopCompositorLoop();
+      // A contagem da cena de espera comeca com a cena.
+      const cfg = getConfig();
+      waitingUntilRef.current = cfg.waiting_enabled
+        ? Date.now() + Math.max(1, Math.round(cfg.waiting_minutes)) * 60_000
+        : 0;
       const intervalMs = Math.max(16, Math.round(1000 / Math.max(5, fps)));
       drawCompositorFrame();
       compositorTimerRef.current = window.setInterval(() => {
         drawCompositorFrame();
       }, intervalMs);
     },
-    [drawCompositorFrame, stopCompositorLoop],
+    [drawCompositorFrame, getConfig, stopCompositorLoop],
   );
 
   const stopWebcamStream = useCallback(() => {
@@ -1682,6 +1806,7 @@ export function useStreamEngine({
         const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
+        sessionSumRef.current = { frames: 0, bytes: 0, lost: 0, seconds: 0 };
         combinedStreamRef.current = combined;
         recorderMimeRef.current = mimeType;
         onLog(
@@ -1827,6 +1952,9 @@ export function useStreamEngine({
       await new Promise((resolve) => window.setTimeout(resolve, 250));
       await sender.stop();
     }
+    // Codigo do FFmpeg e ficheiro MP4. So sao conhecidos depois do fim.
+    const codigoFfmpeg = sender?.exitCode ? sender.exitCode() : null;
+    const mp4File = sender?.recordFile ? sender.recordFile() : '';
 
     stopCompositorLoop();
     releaseCaptureStreams();
@@ -1853,6 +1981,33 @@ export function useStreamEngine({
     } else {
       onLog(wasRecording ? '[REC] Gravação terminada.' : '[LIVE] Transmissão parada.', 'info');
       onFooter('Parado.');
+    }
+
+    if (!wasRecording) {
+      // Resumo do fim: o que a live entregou de facto.
+      const inicio = startedAtRef.current || Date.now();
+      const segundos = Math.max(0, Math.round((Date.now() - inicio) / 1000));
+      const soma = sessionSumRef.current;
+      const fpsMedio = soma.seconds > 0 ? soma.frames / soma.seconds : 0;
+      const kbpsMedio = soma.seconds > 0 ? (soma.bytes * 8) / 1000 / soma.seconds : 0;
+      const partes = [
+        formatarDuracao(segundos),
+        `${fpsMedio.toFixed(1)} fps`,
+        `${Math.round(kbpsMedio)} kbps`,
+        `${soma.lost} quedas de imagem`,
+      ];
+      const codigo = codigoFfmpeg === null ? 'sem codigo' : `codigo ${codigoFfmpeg}`;
+      onLog(
+        `[LIVE] Resumo: ${partes.join(', ')}. FFmpeg: ${codigo}.${
+          mp4File ? ` MP4: ${mp4File}` : ''
+        }`,
+        'info',
+      );
+      // No rodape fica so o nome do ficheiro; o caminho completo esta na consola.
+      const nomeMp4 = mp4File.split(/[\\/]/).pop() || '';
+      onFooter(
+        `Resumo: ${partes.join(' | ')} | FFmpeg: ${codigo}${nomeMp4 ? ` | MP4: ${nomeMp4}` : ''}`,
+      );
     }
 
     recordedChunksRef.current = [];
@@ -2103,6 +2258,13 @@ export function useStreamEngine({
       const actualFps = framesDrawnRef.current / dtSec;
       const actualKbps = (recordedBytesWindowRef.current * 8) / 1000 / dtSec;
       const speed = profile.fps > 0 ? Math.min(1.0, actualFps / profile.fps) : 1.0;
+
+      // Soma para o resumo do fim da live.
+      const soma = sessionSumRef.current;
+      soma.frames += framesDrawnRef.current;
+      soma.bytes += recordedBytesWindowRef.current;
+      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - framesDrawnRef.current);
+      soma.seconds += dtSec;
 
       setStats({
         fps: actualFps,

@@ -189,6 +189,10 @@ async function start() {
     }
   });
 
+  // Pasta de videos do Windows (trata do OneDrive e do nome traduzido).
+  // A live grava ali o ficheiro MP4, que os editores abrem.
+  process.env.FBLIVE_RECORD_DIR = app.getPath('videos');
+
   const serverPath = app.isPackaged
     ? path.join(process.resourcesPath, 'server.cjs')
     : path.join(__dirname, 'build', 'server.cjs');
