@@ -72,20 +72,33 @@ interface LiveSender {
   stop: () => Promise<void>;
 }
 
+interface LiveSenderHandle extends LiveSender {
+  // Resolve quando o servidor confirma que o FFmpeg arrancou.
+  started: Promise<void>;
+}
+
+// Blocos guardados para repetir numa tentativa nova: 64 blocos de 250 ms
+// cobrem 16 s, que chega para o arranque.
+const REPLAY_MAX_CHUNKS = 64;
+
 // Envia o WebM do MediaRecorder para o servidor local, que o publica em RTMPS
 // com o FFmpeg. A resposta do servidor e NDJSON: starting, log e end.
-async function openLiveSender(
+// Corre em segundo plano: quem chama recebe logo o controle, arranca o
+// gravador e espera por `started`. Assim o corpo do pedido parte com dados em
+// vez de ficar vazio a espera do gravador.
+function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
-): Promise<LiveSender> {
-  // O corpo de cada tentativa tem o seu proprio controlador. `sink` passa a
-  // apontar para o corpo da tentativa que abrir.
-  let sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
-    controller: null,
-  };
+): LiveSenderHandle {
+  // Corpo da tentativa aberta. `sink` so aponta para ele enquanto o pedido corre.
+  let sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } | null = null;
   let closed = false;
   let stopping = false;
   let started = false;
+
+  // Inicio do ficheiro WebM. Volta a entrar no corpo em cada tentativa nova,
+  // para o FFmpeg receber um ficheiro valido depois de uma falha.
+  const replay: Uint8Array[] = [];
 
   let resolveStarted: () => void = () => {};
   let rejectStarted: (err: Error) => void = () => {};
@@ -93,6 +106,8 @@ async function openLiveSender(
     resolveStarted = resolve;
     rejectStarted = reject;
   });
+  // Sem ninguem a esperar, uma falha nao pode aparecer como erro solto.
+  startedPromise.catch(() => {});
 
   let resolveEnded: () => void = () => {};
   const endedPromise = new Promise<void>((resolve) => {
@@ -105,139 +120,222 @@ async function openLiveSender(
     resolution: cfg.resolution,
     encoder: cfg.encoder,
   });
-
-  // Valida primeiro, sem corpo em streaming. Se o servidor recusar, o erro
-  // chega depressa e nao deixa a reconexao presa.
-  let prepare: Response;
-  try {
-    prepare = await fetch('/api/live/prepare', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        key: cfg.stream_key.trim(),
-        resolution: cfg.resolution,
-        encoder: cfg.encoder,
-      }),
-    });
-  } catch {
-    throw new Error('Nao foi possivel ligar ao servidor local para o envio RTMPS.');
-  }
-  if (!prepare.ok) {
-    const detail = (await prepare.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(detail?.error || `O servidor recusou o envio (HTTP ${prepare.status}).`);
-  }
-  await prepare.json().catch(() => null);
-
-  // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
-  // pode demorar com o corpo em streaming. Nao deixa o painel preso.
-  // Uma falha de rede antes de enviar dados nao estraga as tentativas: cada
-  // uma leva um corpo novo. Antivirus, VPN e firewall deixam passar a segunda.
   const streamUrl = `/api/live/stream?${query.toString()}`;
-  let response: Response | null = null;
-  let motivo = '';
-  for (let attempt = 1; attempt <= 3 && !response; attempt += 1) {
-    if (attempt > 1) {
-      callbacks.onLog(
-        `[LIVE] A repetir a ligacao ao servidor local (tentativa ${attempt} de 3)...`,
-        'warning',
-      );
-      await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, attempt === 2 ? 600 : 1800);
-      });
-      if (closed) break;
-    }
 
-    const attemptSink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
-      controller: null,
-    };
-    const attemptAbort = new AbortController();
-    const attemptBody = new ReadableStream<Uint8Array>({
-      start(c) {
-        attemptSink.controller = c;
-      },
-      cancel() {
-        closed = true;
-      },
-    });
-    const attemptTimer = window.setTimeout(() => attemptAbort.abort(), 25000);
-
+  // A conversao Blob -> ArrayBuffer e assincrona. A fila entrega os blocos ao
+  // corpo pela ordem do MediaRecorder, assim que o corpo existir.
+  const writer = createOrderedBlobWriter((chunk) => {
+    if (closed) return;
+    if (!started && replay.length < REPLAY_MAX_CHUNKS) replay.push(chunk);
+    const controller = sink?.controller;
+    if (!controller) return;
     try {
-      const opened = await fetch(streamUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: attemptBody,
-        duplex: 'half',
-        signal: attemptAbort.signal,
-      } as RequestInit);
-      window.clearTimeout(attemptTimer);
-      sink = attemptSink;
-      abort = attemptAbort;
-      response = opened;
-    } catch (err) {
-      window.clearTimeout(attemptTimer);
-      const cortado = attemptAbort.signal.aborted;
-      motivo = cortado
-        ? 'o servidor local nao respondeu em 25 s'
-        : err instanceof Error
-          ? `${err.name}: ${err.message}`
-          : String(err);
-      callbacks.onLog(`[LIVE] Envio recusado antes de comecar: ${motivo}`, 'error');
-      // Um limite de tempo esgotado nao melhora com nova tentativa.
-      if (cortado) break;
-    }
-  }
-
-  if (!response) {
-    // Mostra o estado real do servidor local. Se responde ao /api/health, a
-    // app esta viva e o problema esta na ligacao de envio, nao no programa.
-    let saude = 'nao responde';
-    try {
-      const health = await fetch('/api/health', {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(6000),
-      });
-      const dados = (await health.json().catch(() => null)) as {
-        ffmpegAvailable?: boolean;
-      } | null;
-      saude = !health.ok
-        ? `responde com HTTP ${health.status}`
-        : dados && dados.ffmpegAvailable === false
-          ? 'responde, mas sem FFmpeg'
-          : 'responde';
+      controller.enqueue(chunk);
     } catch {
-      saude = 'nao responde';
+      // O pedido ja fechou.
     }
-    callbacks.onLog(
-      `[LIVE] Servidor local ${saude} em /api/health.`,
-      saude.startsWith('responde') ? 'info' : 'error',
-    );
+  });
 
-    if (motivo === 'o servidor local nao respondeu em 25 s') {
-      throw new Error(
-        'O servidor local nao abriu o envio em 25 s. O FFmpeg pode estar bloqueado pelo antivirus ou ocupado.',
+  const push = (blob: Blob) => {
+    if (closed || stopping) return;
+    writer.push(blob);
+  };
+
+  // Fecha o envio e espera pelo fim do FFmpeg. Funciona mesmo antes de o
+  // pedido abrir.
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    // Deixa entrar no corpo todos os blocos que ja foram entregues.
+    await writer.wait();
+    closed = true;
+    try {
+      sink?.controller?.close();
+    } catch {
+      // ignore
+    }
+    if (!started) {
+      // Quem espera por `started` nao pode ficar preso depois de um Parar.
+      resolveEnded();
+      rejectStarted(new Error('Envio cancelado antes de arrancar.'));
+    }
+    await Promise.race([
+      endedPromise,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
+    ]);
+    abort.abort();
+    await openLoop.catch(() => {});
+  };
+
+  // Falha antes do arranque: fecha o envio e avisa quem espera por `started`.
+  const fail = (message: string) => {
+    closed = true;
+    try {
+      sink?.controller?.close();
+    } catch {
+      // ignore
+    }
+    abort.abort();
+    resolveEnded();
+    rejectStarted(new Error(message));
+  };
+
+  const openLoop = (async () => {
+    // Valida primeiro, sem corpo em streaming. Se o servidor recusar, o erro
+    // chega depressa e nao deixa a reconexao presa.
+    let prepare: Response;
+    try {
+      prepare = await fetch('/api/live/prepare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: cfg.stream_key.trim(),
+          resolution: cfg.resolution,
+          encoder: cfg.encoder,
+        }),
+      });
+    } catch {
+      fail('Nao foi possivel ligar ao servidor local para o envio RTMPS.');
+      return;
+    }
+    if (!prepare.ok) {
+      const detail = (await prepare.json().catch(() => null)) as { error?: string } | null;
+      fail(detail?.error || `O servidor recusou o envio (HTTP ${prepare.status}).`);
+      return;
+    }
+    await prepare.json().catch(() => null);
+
+    // Se o servidor recusar (sem FFmpeg, live ativa, chave invalida), a resposta
+    // pode demorar. Nao deixa o painel preso.
+    // Uma falha de rede antes de enviar dados nao estraga as tentativas: cada
+    // uma leva um corpo novo com o inicio do ficheiro. Antivirus, VPN e
+    // firewall deixam passar a segunda.
+    let response: Response | null = null;
+    let motivo = '';
+    for (let attempt = 1; attempt <= 3 && !response && !closed; attempt += 1) {
+      if (attempt > 1) {
+        callbacks.onLog(
+          `[LIVE] A repetir a ligacao ao servidor local (tentativa ${attempt} de 3)...`,
+          'warning',
+        );
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, attempt === 2 ? 600 : 1800);
+        });
+        if (closed) return;
+      }
+
+      const attemptSink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
+        controller: null,
+      };
+      const attemptAbort = new AbortController();
+      const attemptBody = new ReadableStream<Uint8Array>({
+        start(c) {
+          attemptSink.controller = c;
+        },
+        cancel() {
+          // So esta tentativa foi cortada. O ciclo decide se repete.
+          attemptSink.controller = null;
+          if (sink === attemptSink) sink = null;
+        },
+      });
+      // O corpo comeca com o que ficou na fila: o inicio do ficheiro WebM.
+      if (attemptSink.controller) {
+        for (const chunk of replay) {
+          try {
+            attemptSink.controller.enqueue(chunk);
+          } catch {
+            break;
+          }
+        }
+      }
+      sink = attemptSink;
+      const attemptTimer = window.setTimeout(() => attemptAbort.abort(), 25000);
+
+      try {
+        const opened = await fetch(streamUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: attemptBody,
+          duplex: 'half',
+          signal: attemptAbort.signal,
+        } as RequestInit);
+        window.clearTimeout(attemptTimer);
+        abort = attemptAbort;
+        response = opened;
+      } catch (err) {
+        window.clearTimeout(attemptTimer);
+        sink = null;
+        const cortado = attemptAbort.signal.aborted;
+        motivo = cortado
+          ? 'o servidor local nao respondeu em 25 s'
+          : err instanceof Error
+            ? `${err.name}: ${err.message}`
+            : String(err);
+        callbacks.onLog(`[LIVE] Envio recusado antes de comecar: ${motivo}`, 'error');
+        // Um limite de tempo esgotado nao melhora com nova tentativa.
+        if (cortado) break;
+      }
+    }
+
+    if (!response) {
+      // Mostra o estado real do servidor local. Se responde ao /api/health, a
+      // app esta viva e o problema esta na ligacao de envio, nao no programa.
+      let saude = 'nao responde';
+      try {
+        const health = await fetch('/api/health', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(6000),
+        });
+        const dados = (await health.json().catch(() => null)) as {
+          ffmpegAvailable?: boolean;
+        } | null;
+        saude = !health.ok
+          ? `responde com HTTP ${health.status}`
+          : dados && dados.ffmpegAvailable === false
+            ? 'responde, mas sem FFmpeg'
+            : 'responde';
+      } catch {
+        saude = 'nao responde';
+      }
+      callbacks.onLog(
+        `[LIVE] Servidor local ${saude} em /api/health.`,
+        saude.startsWith('responde') ? 'info' : 'error',
       );
+
+      if (motivo === 'o servidor local nao respondeu em 25 s') {
+        fail(
+          'O servidor local nao abriu o envio em 25 s. O FFmpeg pode estar bloqueado pelo antivirus ou ocupado.',
+        );
+        return;
+      }
+      fail(
+        saude === 'nao responde'
+          ? 'Nao foi possivel falar com o servidor local. Feche e abra a app e tente outra vez.'
+          : `O servidor local responde, mas recusou a ligacao de envio (${motivo}). Feche e abra a app e tente outra vez.`,
+      );
+      return;
     }
-    throw new Error(
-      saude === 'nao responde'
-        ? 'Nao foi possivel falar com o servidor local. Feche e abra a app e tente outra vez.'
-        : `O servidor local responde, mas recusou a ligacao de envio (${motivo}). Feche e abra a app e tente outra vez.`,
-    );
-  }
 
-  if (!response.ok) {
-    const detail = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(detail?.error || `O servidor recusou o envio (HTTP ${response.status}).`);
-  }
-  if (!response.body) {
-    throw new Error('O servidor nao devolveu resposta para o envio.');
-  }
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => null)) as { error?: string } | null;
+      fail(detail?.error || `O servidor recusou o envio (HTTP ${response.status}).`);
+      return;
+    }
+    if (!response.body) {
+      fail('O servidor nao devolveu resposta para o envio.');
+      return;
+    }
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let endError: string | null = null;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let endError: string | null = null;
+    const startTimer = window.setTimeout(() => {
+      if (!started) {
+        fail('O FFmpeg demorou demasiado a arrancar. Veja a consola.');
+      }
+    }, 20000);
 
-  const loop = (async () => {
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -265,6 +363,10 @@ async function openLiveSender(
             continue;
           }
           if (event.type === 'starting') {
+            window.clearTimeout(startTimer);
+            // A tentativa abriu: daqui em diante so entram dados novos no corpo,
+            // sem repetir o inicio do ficheiro.
+            replay.length = 0;
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
             callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
@@ -287,18 +389,21 @@ async function openLiveSender(
               endError = event.error || 'O FFmpeg terminou a transmissao.';
             }
             if (!started) {
-              rejectStarted(new Error(endError || 'O FFmpeg nao arrancou.'));
+              window.clearTimeout(startTimer);
+              fail(endError || 'O FFmpeg nao arrancou.');
             }
-            resolveEnded();
+            return;
           }
         }
       }
     } catch (err) {
       endError = err instanceof Error ? err.message : String(err);
       if (!started) {
-        rejectStarted(new Error(endError));
+        window.clearTimeout(startTimer);
+        fail(endError);
       }
     } finally {
+      window.clearTimeout(startTimer);
       resolveEnded();
       if (started && !stopping) {
         callbacks.onEnded(endError);
@@ -306,63 +411,9 @@ async function openLiveSender(
     }
   })();
 
-  const startTimer = window.setTimeout(() => {
-    if (!started) {
-      rejectStarted(new Error('O FFmpeg demorou demasiado a arrancar. Veja a consola.'));
-    }
-  }, 20000);
+  void openLoop;
 
-  try {
-    await startedPromise;
-  } catch (err) {
-    window.clearTimeout(startTimer);
-    closed = true;
-    try {
-      sink.controller?.close();
-    } catch {
-      // ignore
-    }
-    abort.abort();
-    throw err;
-  }
-  window.clearTimeout(startTimer);
-
-  // A conversao Blob -> ArrayBuffer e assincrona. A fila garante que os
-  // blocos entram no corpo pela ordem em que o MediaRecorder os entregou.
-  const writer = createOrderedBlobWriter((chunk) => {
-    if (closed || !sink.controller) return;
-    try {
-      sink.controller.enqueue(chunk);
-    } catch {
-      // O pedido ja fechou.
-    }
-  });
-
-  const push = (blob: Blob) => {
-    if (closed || stopping) return;
-    writer.push(blob);
-  };
-
-  const stop = async () => {
-    if (stopping) return;
-    stopping = true;
-    // Deixa entrar no corpo todos os blocos que ja foram entregues.
-    await writer.wait();
-    closed = true;
-    try {
-      sink.controller?.close();
-    } catch {
-      // ignore
-    }
-    await Promise.race([
-      endedPromise,
-      new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
-    ]);
-    abort.abort();
-    await loop.catch(() => {});
-  };
-
-  return { push, stop };
+  return { push, stop, started: startedPromise };
 }
 
 // Leitura do nivel de um analisador do mixer (0 a 1). Devolve null quando
@@ -1444,7 +1495,7 @@ export function useStreamEngine({
         onFooter(`A reconectar (tentativa ${attempt + 1} de 3)...`);
 
         try {
-          attemptSender = await openLiveSender(cfg, {
+          const handle = openLiveSender(cfg, {
             onLog,
             onStarted: (encoder) => setEncoderInUse(encoder),
             onEnded: (err) => {
@@ -1458,13 +1509,16 @@ export function useStreamEngine({
               handleLiveDropRef.current(err);
             },
           });
+          attemptSender = handle;
+          liveSenderRef.current = handle;
+          // O gravador recomeca antes de o servidor responder.
+          startRecorder(combined, handle, profile);
+          await handle.started;
           if (reconnectAbortRef.current || stoppingRef.current) {
-            void attemptSender.stop();
+            void handle.stop();
             reconnectingRef.current = false;
             return;
           }
-          liveSenderRef.current = attemptSender;
-          startRecorder(combined, attemptSender, profile);
 
           // A ligacao tem de aguentar 3 s para contar como reconectada.
           onFooter(`Ligacao aberta. A confirmar (tentativa ${attempt + 1} de 3)...`);
@@ -1509,6 +1563,10 @@ export function useStreamEngine({
           return;
         } catch (err) {
           attemptActive = false;
+          if (stoppingRef.current || reconnectAbortRef.current) {
+            reconnectingRef.current = false;
+            return;
+          }
           if (attemptSender) {
             // A ligacao pode ter aberto e falhado logo depois.
             stopCurrentRecorder();
@@ -1631,24 +1689,29 @@ export function useStreamEngine({
           'info',
         );
 
-        let liveSender: LiveSender | null = null;
         if (!fileMode) {
           const generation = ++liveGenerationRef.current;
+          const handle = openLiveSender(cfg, {
+            onLog,
+            onStarted: (encoder) => setEncoderInUse(encoder),
+            onEnded: (error) => {
+              if (generation !== liveGenerationRef.current) return;
+              if (stoppingRef.current) return;
+              handleLiveDropRef.current(error);
+            },
+          });
+          liveSenderRef.current = handle;
+          // O gravador arranca antes de o servidor responder. Os blocos entram
+          // na fila do envio e o pedido parte logo com o inicio do ficheiro.
+          startRecorder(combined, handle, profile);
           try {
-            liveSender = await openLiveSender(cfg, {
-              onLog,
-              onStarted: (encoder) => setEncoderInUse(encoder),
-              onEnded: (error) => {
-                if (generation !== liveGenerationRef.current) return;
-                if (stoppingRef.current) return;
-                handleLiveDropRef.current(error);
-              },
-            });
-            liveSenderRef.current = liveSender;
+            await handle.started;
           } catch (err) {
+            if (stoppingRef.current) return false;
             const msg = err instanceof Error ? err.message : String(err);
-            mediaRecorderRef.current = null;
+            liveSenderRef.current = null;
             combinedStreamRef.current = null;
+            stopCurrentRecorder();
             onLog(`[LIVE] ${msg}`, 'error');
             onFooter(`⚠ ${msg}`);
             stopCompositorLoop();
@@ -1656,9 +1719,9 @@ export function useStreamEngine({
             setBusy(false);
             return false;
           }
+        } else {
+          startRecorder(combined, null, profile);
         }
-
-        startRecorder(combined, liveSender, profile);
 
         startedAtRef.current = Date.now();
         framesDrawnRef.current = 0;
@@ -1718,6 +1781,7 @@ export function useStreamEngine({
       startCompositorLoop,
       startRecorder,
       stopCompositorLoop,
+      stopCurrentRecorder,
     ],
   );
 

@@ -157,6 +157,7 @@ jobs:
           - A consola mostra o servidor RTMPS usado e porque falhou um envio.
           - Envio mais resistente: ate 3 tentativas com dados novos antes de desistir.
           - Em falha, a consola mostra o estado real do servidor local em /api/health.
+          - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
           - Cabecalho com a versao e o botao Ver release.
           - FB-Live-Streamer-Setup.exe: instalador NSIS (recomendado).
           - FB-Live-Streamer-Windows.zip: versao portatil; extraia e execute FB Live Streamer.exe.
