@@ -1,4 +1,13 @@
-const { app, BrowserWindow, desktopCapturer, ipcMain, safeStorage, session, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  safeStorage,
+  session,
+  shell,
+} = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -144,6 +153,88 @@ function registerCaptureIpc() {
   });
 }
 
+// Atualizacao automatica pela release "portable" do GitHub. Verifica ao abrir
+// e a cada 6 horas, descarrega em segundo plano e instala ao fechar a app.
+function iniciarAtualizacoes(window) {
+  if (!app.isPackaged) return;
+  let autoUpdater;
+  try {
+    ({ autoUpdater } = require('electron-updater'));
+  } catch (err) {
+    console.log('[UPDATE] electron-updater indisponivel:', err && err.message);
+    return;
+  }
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  // O repositorio e privado: sem token o GitHub responde 404. O token pode vir
+  // da variavel de ambiente FB_UPDATE_TOKEN (leitura apenas dos releases).
+  const token = (process.env.FB_UPDATE_TOKEN || '').trim();
+  if (token) {
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: 'xsonicxpt1',
+      repo: 'facelive',
+      private: true,
+      token,
+    });
+  }
+
+  const avisar = (titulo, mensagem) => {
+    if (!window || window.isDestroyed()) return;
+    dialog
+      .showMessageBox(window, { type: 'info', title: titulo, message: mensagem, buttons: ['OK'] })
+      .catch(() => {});
+  };
+
+  autoUpdater.on('update-available', (info) => {
+    console.log('[UPDATE] Versao nova disponivel:', info && info.version);
+    avisar(
+      'Versao nova',
+      `A versao ${info && info.version} esta a ser descarregada. A app instala-a quando fechar.`,
+    );
+  });
+
+  autoUpdater.on('update-not-available', () => {
+    console.log('[UPDATE] Ja tem a versao mais recente.');
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    console.log('[UPDATE] Descarregada:', info && info.version);
+    if (!window || window.isDestroyed()) return;
+    dialog
+      .showMessageBox(window, {
+        type: 'info',
+        title: 'Atualizacao pronta',
+        message: `A versao ${info && info.version} foi descarregada.`,
+        detail: 'Instala ao fechar a app. Pode reiniciar agora.',
+        buttons: ['Reiniciar agora', 'Ao fechar'],
+        defaultId: 1,
+        cancelId: 1,
+      })
+      .then((resposta) => {
+        if (resposta.response === 0) {
+          autoUpdater.quitAndInstall();
+        }
+      })
+      .catch(() => {});
+  });
+
+  autoUpdater.on('error', (err) => {
+    // Sem release legivel e sem token, o GitHub responde 404. Nao incomoda quem usa.
+    console.log('[UPDATE] Falha ao verificar:', err && err.message);
+  });
+
+  const verificar = () => {
+    autoUpdater.checkForUpdates().catch((err) => {
+      console.log('[UPDATE] Falha ao verificar:', err && err.message);
+    });
+  };
+  verificar();
+  setInterval(verificar, 6 * 60 * 60 * 1000);
+}
+
 async function start() {
   await app.whenReady();
 
@@ -226,6 +317,9 @@ async function start() {
 
   window.loadURL(APP_URL);
   window.on('closed', () => app.quit());
+
+  // Ultimo passo: a janela ja existe para os avisos da atualizacao.
+  iniciarAtualizacoes(window);
 }
 
 app.on('window-all-closed', () => app.quit());

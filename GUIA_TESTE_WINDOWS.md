@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.6 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.7 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.6** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.7** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -307,6 +307,13 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo.
 
 **Quedas de imagem** contam os frames que a cena devia ter desenhado e não desenhou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
+
+**Atualizacao automatica.** A app instalada verifica a release `portable` ao abrir e a cada 6 horas. Se houver versao nova, avisa, descarrega em segundo plano e instala ao fechar. O aviso "Reiniciar agora" instala logo.
+
+O repositorio e privado, por isso a verificacao precisa de credenciais. Sem elas o GitHub responde 404 e a consola mostra `[UPDATE] Falha ao verificar`. Para funcionar, uma destas opcoes:
+
+- Tornar a release legivel sem login (repositorio publico).
+- Definir a variavel de ambiente do Windows `FB_UPDATE_TOKEN` com um token do GitHub que so leia os releases.
 
 Durante a live, se a imagem ficar abaixo de 60% do bitrate pedido **e** abaixo de 90% dos fps durante 20 segundos seguidos, a consola e o rodapé mostram um aviso e sugerem a resolução seguinte mais leve.
 

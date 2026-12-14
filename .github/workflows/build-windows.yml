@@ -113,6 +113,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o instalador NSIS." }
           if (-not (Test-Path "release-installer\FB-Live-Streamer-Setup.exe")) { throw "O instalador NSIS esta em falta." }
           Get-Item "release-installer\FB-Live-Streamer-Setup.exe" | Select-Object Name, Length
+          # latest.yml diz a versao nova a app instalada (atualizacao automatica).
+          if (-not (Test-Path "release-installer\latest.yml")) { throw "O latest.yml esta em falta: sem ele a app nao ve a versao nova." }
+          Get-Content "release-installer\latest.yml"
 
       - name: Criar o ficheiro de somas
         shell: pwsh
@@ -160,6 +163,7 @@ jobs:
           - Resumo no fim da live: duracao, fps e bitrate medios, quedas, codigo do FFmpeg e ficheiro MP4.
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.
+          - Atualizacao automatica: a app instalada ve a versao nova nesta release, descarrega so a diferenca e instala ao fechar.
           - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
           - A live grava tambem um MP4 na pasta Videos do Windows, na mesma codificacao do envio.
           - Cabecalho com a versao e o botao Ver release.
@@ -179,6 +183,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Falha ao atualizar a release." }
           }
 
-          gh release upload $tag FB-Live-Streamer-Windows.zip release-installer\FB-Live-Streamer-Setup.exe SHA256SUMS.txt --clobber
+          $ficheiros = @(
+            "FB-Live-Streamer-Windows.zip",
+            "release-installer\FB-Live-Streamer-Setup.exe",
+            "SHA256SUMS.txt",
+            "release-installer\latest.yml"
+          )
+          # O blockmap deixa o descarregamento seguinte levar so a diferenca.
+          Get-ChildItem release-installer -Filter *.blockmap -ErrorAction SilentlyContinue | ForEach-Object { $ficheiros += $_.FullName }
+          gh release upload $tag @ficheiros --clobber
           if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar os ficheiros para a release." }
-          Write-Host "Release Windows atualizada com zip, instalador e somas."
+          Write-Host "Release Windows atualizada com zip, instalador, somas e latest.yml."
