@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.8 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.9 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.8** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.9** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -311,16 +311,23 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
 - `[UPDATE] Versao nova: 1.2.9. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.8).`
+- `[UPDATE] Ja tem a versao mais recente (1.2.9).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
 **Atualizacao automatica.** A app instalada verifica a release `portable` ao abrir e a cada 6 horas. Se houver versao nova, avisa, descarrega em segundo plano e instala ao fechar. O aviso "Reiniciar agora" instala logo.
 
-O repositorio e privado, por isso a verificacao precisa de credenciais. Sem elas o GitHub responde 404 e a consola mostra `[UPDATE] Falha ao verificar`. Para funcionar, uma destas opcoes:
+O repositorio e privado, por isso a verificacao precisa de credenciais. Sem elas o GitHub responde 404 e a consola mostra `[UPDATE] Falha ao verificar`.
 
-- Tornar a release legivel sem login (repositorio publico).
-- Definir a variavel de ambiente do Windows `FB_UPDATE_TOKEN` com um token do GitHub que so leia os releases.
+Para resolver, no separador **Consola/Logs**, cartao **Atualizacoes do GitHub**:
+
+1. Crie um token do GitHub com permissao de leitura dos releases (fine-grained, so `Contents: Read` neste repositorio).
+2. Cole no campo e clique em **Guardar token**.
+3. Clique em **Verificar atualizacoes**. O resultado aparece na consola.
+
+O token fica cifrado com o armazenamento seguro do Windows, no mesmo ficheiro da Stream Key. O cartao mostra `Guardado (abcd...xy)` e o botao **Remover** apaga-o.
+
+Alternativa, sem campo: a variavel de ambiente do Windows `FB_UPDATE_TOKEN` tambem serve.
 
 Durante a live, se a imagem ficar abaixo de 60% do bitrate pedido **e** abaixo de 90% dos fps durante 20 segundos seguidos, a consola e o rodapé mostram um aviso e sugerem a resolução seguinte mais leve.
 

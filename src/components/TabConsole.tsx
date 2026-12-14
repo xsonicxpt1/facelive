@@ -1,13 +1,65 @@
-import { useEffect, useRef } from 'react';
-import type { LogEntry } from '../types/streamer';
+import { useEffect, useRef, useState } from 'react';
+import type { LogEntry, LogLevel } from '../types/streamer';
 
 interface TabConsoleProps {
   logs: LogEntry[];
   onClearLogs: () => void;
+  onLog?: (message: string, level?: LogLevel) => void;
 }
 
-export function TabConsole({ logs, onClearLogs }: TabConsoleProps) {
+export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  // Token do GitHub para ler a release privada. Fica no armazenamento seguro.
+  const [token, setToken] = useState('');
+  const [dicaToken, setDicaToken] = useState('');
+  const [temToken, setTemToken] = useState(false);
+
+  useEffect(() => {
+    const api = window.updates;
+    if (!api?.tokenStatus) return;
+    void api
+      .tokenStatus()
+      .then((r) => {
+        setTemToken(Boolean(r?.hasToken));
+        setDicaToken(r?.hint || '');
+      })
+      .catch(() => {});
+  }, []);
+
+  const guardarToken = async () => {
+    const api = window.updates;
+    if (!api?.setToken) {
+      onLog?.('[UPDATE] So funciona na app instalada.', 'warning');
+      return;
+    }
+    if (!token.trim()) {
+      onLog?.('[UPDATE] Cole o token do GitHub antes de guardar.', 'warning');
+      return;
+    }
+    const r = await api.setToken(token.trim());
+    if (r?.ok) {
+      setTemToken(true);
+      setDicaToken(`${token.trim().slice(0, 4)}...${token.trim().slice(-2)}`);
+      setToken('');
+      onLog?.('[UPDATE] Token do GitHub guardado. Clique em Verificar atualizacoes.', 'info');
+    } else {
+      onLog?.(`[UPDATE] Nao foi possivel guardar o token: ${r?.error || 'falha'}`, 'error');
+    }
+  };
+
+  const removerToken = async () => {
+    const api = window.updates;
+    if (!api?.setToken) return;
+    const r = await api.setToken('');
+    if (r?.ok) {
+      setTemToken(false);
+      setDicaToken('');
+      onLog?.('[UPDATE] Token do GitHub removido.', 'info');
+    } else {
+      onLog?.(`[UPDATE] Nao foi possivel remover o token: ${r?.error || 'falha'}`, 'error');
+    }
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'auto' });
@@ -32,6 +84,44 @@ export function TabConsole({ logs, onClearLogs }: TabConsoleProps) {
         })}
         <div ref={bottomRef} />
       </div>
+
+      {
+        <div className="bg-[#17171d] border border-white/5 rounded-xl p-3">
+          <div className="text-xs font-semibold text-white">Atualizacoes do GitHub</div>
+          <p className="text-[11px] text-[#8a8a95] mt-1">
+            O repositorio e privado. Cole um token que so leia os releases, para a app ver a versao
+            nova. Fica guardado no armazenamento seguro do Windows.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              placeholder={temToken ? `Guardado (${dicaToken})` : 'github_pat_...'}
+              autoComplete="off"
+              className="flex-1 min-w-[220px] bg-[#0c0c10] border border-white/10 rounded-md px-2 py-1.5 text-xs text-white font-mono placeholder:text-[#6f6f7d] focus:outline-none focus:border-[#2f6fed]"
+            />
+            <button
+              type="button"
+              onClick={() => void guardarToken()}
+              className="px-3 py-1.5 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+            >
+              Guardar token
+            </button>
+            <button
+              type="button"
+              onClick={() => void removerToken()}
+              disabled={!temToken}
+              className="px-3 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors disabled:opacity-50"
+            >
+              Remover
+            </button>
+            <span className="text-[11px] text-[#8a8a95]">
+              {temToken ? `Guardado (${dicaToken})` : 'Sem token guardado'}
+            </span>
+          </div>
+        </div>
+      }
 
       <div className="flex flex-wrap items-center gap-3">
         <button

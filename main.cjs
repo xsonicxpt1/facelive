@@ -78,43 +78,54 @@ function secretsFile() {
 }
 
 function emptySecrets() {
-  return { stream_key: '', access_token: '' };
+  return { stream_key: '', access_token: '', update_token: '' };
+}
+
+// Le tudo o que esta no ficheiro cifrado, incluindo o token das atualizacoes.
+function readSecretsData() {
+  if (!safeStorage.isEncryptionAvailable()) {
+    return emptySecrets();
+  }
+  let raw = '';
+  try {
+    raw = fs.readFileSync(secretsFile(), 'utf8').trim();
+  } catch {
+    return emptySecrets();
+  }
+  if (!raw) return emptySecrets();
+  try {
+    const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64')));
+    return {
+      stream_key: typeof parsed.stream_key === 'string' ? parsed.stream_key : '',
+      access_token: typeof parsed.access_token === 'string' ? parsed.access_token : '',
+      update_token: typeof parsed.update_token === 'string' ? parsed.update_token : '',
+    };
+  } catch {
+    // Ficheiro de outra conta ou de outra maquina: ignora, nao rebenta.
+    return emptySecrets();
+  }
 }
 
 function readSecrets() {
   if (!safeStorage.isEncryptionAvailable()) {
     return { ok: false, ...emptySecrets() };
   }
-  let raw = '';
-  try {
-    raw = fs.readFileSync(secretsFile(), 'utf8').trim();
-  } catch {
-    return { ok: true, ...emptySecrets() };
-  }
-  if (!raw) {
-    return { ok: true, ...emptySecrets() };
-  }
-  try {
-    const json = safeStorage.decryptString(Buffer.from(raw, 'base64'));
-    const parsed = JSON.parse(json);
-    return {
-      ok: true,
-      stream_key: typeof parsed.stream_key === 'string' ? parsed.stream_key : '',
-      access_token: typeof parsed.access_token === 'string' ? parsed.access_token : '',
-    };
-  } catch {
-    // Ficheiro de outra conta ou de outra maquina: ignora, nao rebenta.
-    return { ok: true, ...emptySecrets() };
-  }
+  // A janela nao precisa do token das atualizacoes.
+  const { update_token: _ignore, ...rest } = readSecretsData();
+  return { ok: true, ...rest };
 }
 
 function writeSecrets(payload) {
   if (!safeStorage.isEncryptionAvailable()) {
     return { ok: false };
   }
+  const atual = readSecretsData();
   const data = {
     stream_key: typeof payload?.stream_key === 'string' ? payload.stream_key : '',
     access_token: typeof payload?.access_token === 'string' ? payload.access_token : '',
+    // O token das atualizacoes so muda quando e pedido de proposito.
+    update_token:
+      typeof payload?.update_token === 'string' ? payload.update_token : atual.update_token,
   };
   try {
     const encrypted = safeStorage.encryptString(JSON.stringify(data)).toString('base64');
@@ -154,6 +165,46 @@ function registerCaptureIpc() {
 }
 
 let autoUpdaterRef = null;
+
+// Token do GitHub para ler a release privada. Vazio volta ao feed publico.
+function aplicarTokenAtualizacao(token) {
+  if (!autoUpdaterRef) return false;
+  const feed = { provider: 'github', owner: 'xsonicxpt1', repo: 'facelive' };
+  if (token) {
+    autoUpdaterRef.setFeedURL({ ...feed, private: true, token });
+  } else {
+    autoUpdaterRef.setFeedURL(feed);
+  }
+  return true;
+}
+
+// Guarda o token no ficheiro cifrado, a par da Stream Key, e usa-o ja.
+function guardarTokenAtualizacao(token) {
+  const resultado = writeSecrets({ ...readSecretsData(), update_token: token });
+  if (!resultado.ok) return false;
+  aplicarTokenAtualizacao(token);
+  return true;
+}
+
+ipcMain.handle('updates:get-token', () => {
+  const token = readSecretsData().update_token;
+  return {
+    ok: safeStorage.isEncryptionAvailable(),
+    hasToken: token.length > 0,
+    hint: token ? `${token.slice(0, 4)}...${token.slice(-2)}` : '',
+  };
+});
+
+ipcMain.handle('updates:set-token', (_event, token) => {
+  const limpo = typeof token === 'string' ? token.trim() : '';
+  if (!safeStorage.isEncryptionAvailable()) {
+    return { ok: false, error: 'O armazenamento seguro do Windows nao esta disponivel.' };
+  }
+  if (!guardarTokenAtualizacao(limpo)) {
+    return { ok: false, error: 'Nao foi possivel escrever o ficheiro das chaves.' };
+  }
+  return { ok: true, hasToken: limpo.length > 0 };
+});
 
 // Verificacao pedida pelo botao do cabecalho. Devolve o resultado em vez de
 // esperar pelos avisos da janela.
@@ -213,18 +264,10 @@ function iniciarAtualizacoes(window) {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdaterRef = autoUpdater;
 
-  // O repositorio e privado: sem token o GitHub responde 404. O token pode vir
-  // da variavel de ambiente FB_UPDATE_TOKEN (leitura apenas dos releases).
-  const token = (process.env.FB_UPDATE_TOKEN || '').trim();
-  if (token) {
-    autoUpdater.setFeedURL({
-      provider: 'github',
-      owner: 'xsonicxpt1',
-      repo: 'facelive',
-      private: true,
-      token,
-    });
-  }
+  // O repositorio e privado: sem token o GitHub responde 404. O token vem da
+  // variavel FB_UPDATE_TOKEN, se existir, ou do que estiver guardado na app.
+  const token = (process.env.FB_UPDATE_TOKEN || readSecretsData().update_token || '').trim();
+  aplicarTokenAtualizacao(token);
 
   const avisar = (titulo, mensagem) => {
     if (!window || window.isDestroyed()) return;

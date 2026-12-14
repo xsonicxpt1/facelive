@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('desktop', {
 // Verificacao de atualizacoes pedida pelo botao do cabecalho.
 contextBridge.exposeInMainWorld('updates', {
   check: () => ipcRenderer.invoke('fblive:check-updates'),
+  tokenStatus: () => ipcRenderer.invoke('updates:get-token'),
+  setToken: (token) => ipcRenderer.invoke('updates:set-token', String(token ?? '')),
 });
 
 contextBridge.exposeInMainWorld('secrets', {

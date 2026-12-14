@@ -627,7 +627,7 @@ export default function App() {
         )}
 
         {activeTab === 'console' && (
-          <TabConsole logs={logs} onClearLogs={() => setLogs([])} />
+          <TabConsole logs={logs} onClearLogs={() => setLogs([])} onLog={appendLog} />
         )}
       </main>
 

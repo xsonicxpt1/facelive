@@ -30,8 +30,22 @@ export interface UpdateCheckResult {
   message?: string;
 }
 
+export interface UpdateTokenStatus {
+  ok: boolean;
+  hasToken: boolean;
+  hint: string;
+}
+
+export interface UpdateTokenSaveResult {
+  ok: boolean;
+  hasToken?: boolean;
+  error?: string;
+}
+
 export interface UpdatesApi {
   check: () => Promise<UpdateCheckResult>;
+  tokenStatus: () => Promise<UpdateTokenStatus>;
+  setToken: (token: string) => Promise<UpdateTokenSaveResult>;
 }
 
 declare global {
