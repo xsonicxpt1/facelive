@@ -14,6 +14,8 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
   const [token, setToken] = useState('');
   const [dicaToken, setDicaToken] = useState('');
   const [temToken, setTemToken] = useState(false);
+  // Pasta do ficheiro de log, quando a app esta instalada.
+  const [pastaLog, setPastaLog] = useState('');
 
   useEffect(() => {
     const api = window.updates;
@@ -58,6 +60,37 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
       onLog?.('[UPDATE] Token do GitHub removido.', 'info');
     } else {
       onLog?.(`[UPDATE] Nao foi possivel remover o token: ${r?.error || 'falha'}`, 'error');
+    }
+  };
+
+  useEffect(() => {
+    const api = window.logs;
+    if (!api?.folder) return;
+    void api
+      .folder()
+      .then((r) => setPastaLog(r?.folder || ''))
+      .catch(() => {});
+  }, []);
+
+  // Abre a pasta do log no Explorador do Windows.
+  const abrirPastaDoLog = async () => {
+    const api = window.logs;
+    if (!api?.openFolder) {
+      onLog?.('[LOG] So funciona na app instalada.', 'warning');
+      return;
+    }
+    try {
+      const r = await api.openFolder();
+      if (r?.ok) {
+        onLog?.(`[LOG] Pasta do log aberta: ${r.path || ''}`, 'info');
+      } else {
+        onLog?.(`[LOG] Nao foi possivel abrir a pasta do log: ${r?.error || 'falha'}`, 'error');
+      }
+    } catch (err) {
+      onLog?.(
+        `[LOG] Nao foi possivel abrir a pasta do log: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -131,9 +164,22 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
         >
           Limpar consola
         </button>
+        <button
+          type="button"
+          onClick={() => void abrirPastaDoLog()}
+          className="px-4 py-1.5 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+        >
+          Abrir pasta do log
+        </button>
         <span className="text-[11px] text-[#8a8a95]">
           Copie estas mensagens ao pedir ajuda (a Stream Key fica oculta).
         </span>
+      </div>
+
+      <div className="text-[11px] text-[#6f6f7d] break-all">
+        {pastaLog
+          ? `Tudo o que aparece na consola fica tambem no ficheiro de log: ${pastaLog}`
+          : 'O ficheiro de log so existe na app instalada.'}
       </div>
     </div>
   );

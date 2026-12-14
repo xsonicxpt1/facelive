@@ -55,10 +55,29 @@ export interface UpdatesApi {
   onEvent: (callback: (event: UpdateEvent) => void) => () => void;
 }
 
+// Log em ficheiro: a consola do painel e escrita na pasta de logs do Windows.
+export interface LogFileInfo {
+  folder: string;
+  file: string;
+}
+
+export interface OpenLogFolderResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+}
+
+export interface LogsApi {
+  append: (entry: { time: string; message: string; level: 'info' | 'warning' | 'error' }) => Promise<boolean>;
+  openFolder: () => Promise<OpenLogFolderResult>;
+  folder: () => Promise<LogFileInfo>;
+}
+
 declare global {
   interface Window {
     desktop?: DesktopApi;
     secrets?: SecretStoreApi;
     updates?: UpdatesApi;
+    logs?: LogsApi;
   }
 }

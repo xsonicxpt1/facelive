@@ -25,6 +25,19 @@ contextBridge.exposeInMainWorld('updates', {
   },
 });
 
+// Log em ficheiro: cada linha da consola do painel vai para o mesmo ficheiro
+// que o processo principal escreve. O botao abre a pasta no Explorador.
+contextBridge.exposeInMainWorld('logs', {
+  append: (entrada) =>
+    ipcRenderer.invoke('logs:append', {
+      time: String(entrada?.time ?? ''),
+      message: String(entrada?.message ?? ''),
+      level: String(entrada?.level ?? 'info'),
+    }),
+  openFolder: () => ipcRenderer.invoke('logs:abrir-pasta'),
+  folder: () => ipcRenderer.invoke('logs:ficheiro'),
+});
+
 contextBridge.exposeInMainWorld('secrets', {
   isAvailable: () => ipcRenderer.invoke('secrets:available'),
   load: () => ipcRenderer.invoke('secrets:load'),

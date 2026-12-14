@@ -58,16 +58,19 @@ export default function App() {
   }, []);
 
   const appendLog = useCallback((message: string, level: LogLevel = 'info') => {
+    const entrada: LogEntry = {
+      id: logIdRef.current++,
+      time: nowTimeLabel(),
+      message,
+      level,
+    };
+    // A mesma linha vai para o ficheiro de log. So existe na app instalada.
+    const apiLogs = window.logs;
+    if (apiLogs?.append) {
+      apiLogs.append({ time: entrada.time, message, level }).catch(() => {});
+    }
     setLogs((prev) => {
-      const next = [
-        ...prev,
-        {
-          id: logIdRef.current++,
-          time: nowTimeLabel(),
-          message,
-          level,
-        },
-      ];
+      const next = [...prev, entrada];
       return next.length > 1500 ? next.slice(next.length - 1100) : next;
     });
   }, []);
@@ -196,6 +199,18 @@ export default function App() {
     void engine.checkEnvironment();
     void engine.refreshDevices();
     appendLog('[ATALHOS] F9 = Live, F10 = Microfone, F11 = Alerta de teste (janela focada).', 'info');
+    // Mostra o caminho do ficheiro de log, para o encontrar sem procurar.
+    const apiLogs = window.logs;
+    if (apiLogs?.folder) {
+      void apiLogs
+        .folder()
+        .then((info) => {
+          if (info?.file) appendLog(`[LOG] Consola tambem no ficheiro: ${info.file}`, 'info');
+        })
+        .catch(() => {});
+    } else {
+      appendLog('[LOG] No navegador nao ha ficheiro. Na app instalada, o botao Abrir pasta do log mostra-o.', 'info');
+    }
   }, [appendLog, engine]);
 
   const handleChangeConfig = useCallback(

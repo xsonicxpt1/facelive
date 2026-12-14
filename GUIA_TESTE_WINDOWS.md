@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.10 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.12 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.10** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.12** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -310,8 +310,8 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova: 1.2.9. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.10).`
+- `[UPDATE] Versao nova disponivel: 1.2.12. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.12).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -319,8 +319,8 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.10. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.10 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.12. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.12 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
@@ -364,6 +364,10 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - As mensagens de erro são vermelhas e os avisos amarelos.
 - **Limpar consola** apaga a lista.
 - Copie as mensagens ao pedir ajuda. A Stream Key fica oculta.
+- Tudo o que aparece na consola fica tambem num ficheiro de log. A linha `[LOG] Consola tambem no ficheiro: ...` mostra o caminho.
+- **Abrir pasta do log** abre essa pasta no Explorador do Windows. Junte o ficheiro ao pedido de ajuda, em vez de copiar a consola.
+- O ficheiro chama-se `fblive-AAAA-MM-DD.log`, um por dia, na pasta de logs da app (`%APPDATA%\FB Live Streamer\logs`).
+- As linhas `[UPDATE]` aparecem uma vez, na versão mais completa (a do painel).
 
 ## 10. Atalhos
 

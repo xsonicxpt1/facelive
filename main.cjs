@@ -12,6 +12,106 @@ const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
 
+// ---- Log em ficheiro ----
+// Tudo o que aparece na consola da app fica tambem num ficheiro, para enviar
+// quando uma live falha, sem copiar a consola a mao.
+let ficheiroLogAtual = '';
+
+function doisDigitos(valor) {
+  return String(valor).padStart(2, '0');
+}
+
+function dataDeHoje(data = new Date()) {
+  return `${data.getFullYear()}-${doisDigitos(data.getMonth() + 1)}-${doisDigitos(data.getDate())}`;
+}
+
+function horaAgora(data = new Date()) {
+  return `${doisDigitos(data.getHours())}:${doisDigitos(data.getMinutes())}:${doisDigitos(data.getSeconds())}`;
+}
+
+// %APPDATA%\FB Live Streamer\logs no Windows.
+function pastaDeLogs() {
+  try {
+    return app.getPath('logs');
+  } catch {
+    return path.join(app.getPath('userData'), 'logs');
+  }
+}
+
+function tamanhoDoFicheiro(ficheiro) {
+  try {
+    return fs.statSync(ficheiro).size;
+  } catch {
+    return 0;
+  }
+}
+
+// Um ficheiro por dia. Se passar de 5 MB, continua com -2, -3...
+function ficheiroLogDeHoje() {
+  const base = `fblive-${dataDeHoje()}`;
+  let ficheiro = path.join(pastaDeLogs(), `${base}.log`);
+  let parte = 1;
+  while (tamanhoDoFicheiro(ficheiro) >= 5 * 1024 * 1024) {
+    parte += 1;
+    ficheiro = path.join(pastaDeLogs(), `${base}-${parte}.log`);
+  }
+  ficheiroLogAtual = ficheiro;
+  return ficheiro;
+}
+
+function escreverLog(linha) {
+  try {
+    fs.mkdirSync(pastaDeLogs(), { recursive: true });
+    fs.appendFileSync(ficheiroLogDeHoje(), `${linha}\n`, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Texto igual ao da consola: erros com a pilha, objetos em JSON.
+function textoDoLog(args) {
+  return args
+    .map((valor) => {
+      if (typeof valor === 'string') return valor;
+      if (valor instanceof Error) return valor.stack || valor.message;
+      try {
+        return JSON.stringify(valor);
+      } catch {
+        return String(valor);
+      }
+    })
+    .join(' ');
+}
+
+// Linhas que o painel tambem escreve, com mais detalhe, ficam so na consola
+// do processo principal. Assim o ficheiro de log nao tem duplicados.
+let espelhoSuspenso = 0;
+
+function logSoNaConsola(...args) {
+  espelhoSuspenso += 1;
+  try {
+    console.log(...args);
+  } finally {
+    espelhoSuspenso -= 1;
+  }
+}
+
+// O processo principal tambem escreve mensagens (por exemplo [UPDATE]).
+// Copiam-se para o ficheiro sem mudar o que sai para a consola.
+function instalarEspelhoDosLogs() {
+  for (const metodo of ['log', 'error', 'warn']) {
+    const original = console[metodo].bind(console);
+    console[metodo] = (...args) => {
+      original(...args);
+      if (espelhoSuspenso > 0) return;
+      escreverLog(`${dataDeHoje()} ${horaAgora()} [MAIN] ${textoDoLog(args)}`);
+    };
+  }
+}
+
+instalarEspelhoDosLogs();
+
 process.env.ELECTRON = '1';
 process.env.NODE_ENV = 'production';
 
@@ -147,6 +247,38 @@ function registerSecretsIpc() {
   ipcMain.handle('secrets:save', (_event, payload) => writeSecrets(payload));
 }
 
+// Consola do painel e ficheiro de log: a janela envia cada linha e o botao
+// "Abrir pasta do log" abre a pasta no Explorador do Windows.
+function registerLogIpc() {
+  ipcMain.handle('logs:append', (_event, entrada) => {
+    if (!entrada || typeof entrada !== 'object') return false;
+    const mensagem = String(entrada.message || '').trim();
+    if (!mensagem) return false;
+    const nivel = String(entrada.level || 'info').toUpperCase().slice(0, 7);
+    return escreverLog(`${dataDeHoje()} ${horaAgora()} [${nivel}] ${mensagem}`);
+  });
+
+  ipcMain.handle('logs:abrir-pasta', async () => {
+    const pasta = pastaDeLogs();
+    try {
+      fs.mkdirSync(pasta, { recursive: true });
+      const erro = await shell.openPath(pasta);
+      return { ok: !erro, path: pasta, error: erro || '' };
+    } catch (error) {
+      return { ok: false, path: pasta, error: (error && error.message) || 'falha' };
+    }
+  });
+
+  ipcMain.handle('logs:ficheiro', () => {
+    const pasta = pastaDeLogs();
+    const deHoje = path.basename(ficheiroLogAtual || '').startsWith(`fblive-${dataDeHoje()}`);
+    return {
+      folder: pasta,
+      file: deHoje ? ficheiroLogAtual : path.join(pasta, `fblive-${dataDeHoje()}.log`),
+    };
+  });
+}
+
 function registerCaptureIpc() {
   ipcMain.handle('desktop:list-sources', () => listCaptureSources());
 
@@ -165,6 +297,10 @@ function registerCaptureIpc() {
 }
 
 let autoUpdaterRef = null;
+
+// Cresce enquanto o botao "Verificar atualizacoes" espera resposta. Nesse
+// caso e o painel que escreve a linha do resultado, com mais detalhe.
+let verificacoesPedidasPeloPainel = 0;
 
 // Verdadeiro enquanto houver live ou gravacao. Nessa altura nao se abre nada
 // por cima da janela: o aviso vai para a consola e a instalacao espera.
@@ -231,9 +367,11 @@ function verificarAtualizacoesAgora() {
   return new Promise((resolve) => {
     let acabou = false;
     let tempo = null;
+    verificacoesPedidasPeloPainel += 1;
     const fim = (resultado) => {
       if (acabou) return;
       acabou = true;
+      verificacoesPedidasPeloPainel -= 1;
       if (tempo) clearTimeout(tempo);
       autoUpdater.removeListener('update-available', aoHaverVersaoNova);
       autoUpdater.removeListener('update-not-available', aoEstarAtualizado);
@@ -294,9 +432,23 @@ function iniciarAtualizacoes(window) {
     });
   };
 
+  const painelAberto = () => Boolean(window && !window.isDestroyed());
+
+  // O painel repete o aviso com mais detalhe: aqui fica so na consola.
+  const registarAviso = (...args) => {
+    if (painelAberto()) logSoNaConsola(...args);
+    else console.log(...args);
+  };
+
+  // So repete quando foi o botao a pedir e o painel vai escrever o resultado.
+  const registarSePedidoPeloPainel = (...args) => {
+    if (verificacoesPedidasPeloPainel > 0 && painelAberto()) logSoNaConsola(...args);
+    else console.log(...args);
+  };
+
   autoUpdater.on('update-available', (info) => {
     const versao = info && info.version;
-    console.log('[UPDATE] Versao nova disponivel:', versao);
+    registarAviso('[UPDATE] Versao nova disponivel:', versao);
     enviarConsola('available', versao);
     // Com uma live a decorrer nada aparece por cima da janela.
     if (liveAtiva) return;
@@ -307,12 +459,12 @@ function iniciarAtualizacoes(window) {
   });
 
   autoUpdater.on('update-not-available', () => {
-    console.log('[UPDATE] Ja tem a versao mais recente.');
+    registarSePedidoPeloPainel('[UPDATE] Ja tem a versao mais recente.');
   });
 
   autoUpdater.on('update-downloaded', (info) => {
     const versao = info && info.version;
-    console.log('[UPDATE] Descarregada:', versao);
+    registarAviso('[UPDATE] Descarregada:', versao);
     enviarConsola('downloaded', versao);
     // A live manda: a instalacao fica para quando a app fechar.
     if (liveAtiva) return;
@@ -337,7 +489,7 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.on('error', (err) => {
     // Sem release legivel e sem token, o GitHub responde 404. Nao incomoda quem usa.
-    console.log('[UPDATE] Falha ao verificar:', err && err.message);
+    registarSePedidoPeloPainel('[UPDATE] Falha ao verificar:', err && err.message);
   });
 
   const verificar = () => {
@@ -354,6 +506,13 @@ async function start() {
 
   registerCaptureIpc();
   registerSecretsIpc();
+  registerLogIpc();
+
+  // Primeira linha do ficheiro: versao e sistema, para situar a sessao.
+  escreverLog('');
+  escreverLog(
+    `${dataDeHoje()} ${horaAgora()} [LOG] Arranque da app ${app.getVersion()} (${process.platform} ${process.arch})`,
+  );
 
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(['media', 'camera', 'microphone', 'display-capture'].includes(permission));
