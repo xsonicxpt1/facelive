@@ -83,10 +83,7 @@ export default function App() {
     try {
       const resultado = await window.updates.check();
       if (resultado.status === 'available') {
-        appendLog(
-          `[UPDATE] Versao nova: ${resultado.version}. A descarregar em segundo plano.`,
-          'info',
-        );
+        // A linha vem do aviso do processo principal, para nao sair duas vezes.
         setFooterText(`Versao nova ${resultado.version} a descarregar.`);
       } else if (resultado.status === 'current') {
         appendLog(
@@ -106,6 +103,25 @@ export default function App() {
     } finally {
       setCheckingUpdates(false);
     }
+  }, [appendLog]);
+
+  // Avisos da atualizacao vindos do processo principal (consola, sempre).
+  useEffect(() => {
+    const api = window.updates;
+    if (!api?.onEvent) return;
+    return api.onEvent((evento) => {
+      if (evento.kind === 'available') {
+        appendLog(
+          `[UPDATE] Versao nova disponivel: ${evento.version}. A descarregar em segundo plano.`,
+          'info',
+        );
+      } else if (evento.kind === 'downloaded') {
+        appendLog(
+          `[UPDATE] Versao ${evento.version} pronta. Instala ao fechar a app.`,
+          'warning',
+        );
+      }
+    });
   }, [appendLog]);
 
   const engine = useStreamEngine({
@@ -159,6 +175,13 @@ export default function App() {
     },
     [triggerAlert],
   );
+
+  // Diz ao processo principal se ha live ou gravacao. Assim a atualizacao nao
+  // abre janelas por cima da transmissao e instala so ao fechar.
+  const temSessaoAtiva = engine.runState !== 'stopped';
+  useEffect(() => {
+    void window.updates?.setActive?.(temSessaoAtiva);
+  }, [temSessaoAtiva]);
 
   const graphMonitor = useGraphMonitor({
     getConfig,

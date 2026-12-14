@@ -15,6 +15,14 @@ contextBridge.exposeInMainWorld('updates', {
   check: () => ipcRenderer.invoke('fblive:check-updates'),
   tokenStatus: () => ipcRenderer.invoke('updates:get-token'),
   setToken: (token) => ipcRenderer.invoke('updates:set-token', String(token ?? '')),
+  // Diz ao processo principal se ha live, para ele nao abrir janelas por cima.
+  setActive: (ativa) => ipcRenderer.invoke('fblive:set-active', Boolean(ativa)),
+  // Avisos da atualizacao para a consola.
+  onEvent: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('fblive:update-event', handler);
+    return () => ipcRenderer.removeListener('fblive:update-event', handler);
+  },
 });
 
 contextBridge.exposeInMainWorld('secrets', {

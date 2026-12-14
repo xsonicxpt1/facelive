@@ -42,10 +42,17 @@ export interface UpdateTokenSaveResult {
   error?: string;
 }
 
+export interface UpdateEvent {
+  kind: 'available' | 'downloaded';
+  version: string;
+}
+
 export interface UpdatesApi {
   check: () => Promise<UpdateCheckResult>;
   tokenStatus: () => Promise<UpdateTokenStatus>;
   setToken: (token: string) => Promise<UpdateTokenSaveResult>;
+  setActive: (ativa: boolean) => Promise<boolean>;
+  onEvent: (callback: (event: UpdateEvent) => void) => () => void;
 }
 
 declare global {

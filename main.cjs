@@ -166,6 +166,15 @@ function registerCaptureIpc() {
 
 let autoUpdaterRef = null;
 
+// Verdadeiro enquanto houver live ou gravacao. Nessa altura nao se abre nada
+// por cima da janela: o aviso vai para a consola e a instalacao espera.
+let liveAtiva = false;
+
+ipcMain.handle('fblive:set-active', (_event, ativa) => {
+  liveAtiva = Boolean(ativa);
+  return true;
+});
+
 // Token do GitHub para ler a release privada. Vazio volta ao feed publico.
 function aplicarTokenAtualizacao(token) {
   if (!autoUpdaterRef) return false;
@@ -276,11 +285,24 @@ function iniciarAtualizacoes(window) {
       .catch(() => {});
   };
 
+  // O painel escreve estes avisos na consola. Durante uma live e o unico aviso.
+  const enviarConsola = (tipo, versao) => {
+    if (!window || window.isDestroyed()) return;
+    window.webContents.send('fblive:update-event', {
+      kind: tipo,
+      version: String(versao || ''),
+    });
+  };
+
   autoUpdater.on('update-available', (info) => {
-    console.log('[UPDATE] Versao nova disponivel:', info && info.version);
+    const versao = info && info.version;
+    console.log('[UPDATE] Versao nova disponivel:', versao);
+    enviarConsola('available', versao);
+    // Com uma live a decorrer nada aparece por cima da janela.
+    if (liveAtiva) return;
     avisar(
       'Versao nova',
-      `A versao ${info && info.version} esta a ser descarregada. A app instala-a quando fechar.`,
+      `A versao ${versao} esta a ser descarregada. A app instala-a quando fechar.`,
     );
   });
 
@@ -289,13 +311,17 @@ function iniciarAtualizacoes(window) {
   });
 
   autoUpdater.on('update-downloaded', (info) => {
-    console.log('[UPDATE] Descarregada:', info && info.version);
+    const versao = info && info.version;
+    console.log('[UPDATE] Descarregada:', versao);
+    enviarConsola('downloaded', versao);
+    // A live manda: a instalacao fica para quando a app fechar.
+    if (liveAtiva) return;
     if (!window || window.isDestroyed()) return;
     dialog
       .showMessageBox(window, {
         type: 'info',
         title: 'Atualizacao pronta',
-        message: `A versao ${info && info.version} foi descarregada.`,
+        message: `A versao ${versao} foi descarregada.`,
         detail: 'Instala ao fechar a app. Pode reiniciar agora.',
         buttons: ['Reiniciar agora', 'Ao fechar'],
         defaultId: 1,
