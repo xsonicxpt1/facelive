@@ -61,6 +61,24 @@ function drawRoundedRectPath(
 // Som enviado do painel para o servidor: 160 kbps Opus, estereo.
 const AUDIO_BITRATE = 160_000;
 
+// Aviso de qualidade: bitrate e fps abaixo destes valores durante 20 s
+// seguidos. Os dois juntos evitam o falso aviso de uma cena parada, que gasta
+// pouco bitrate mas desenha todos os frames.
+const QUALITY_MIN_SECONDS = 20;
+const QUALITY_KBPS_RATIO = 0.6;
+const QUALITY_FPS_RATIO = 0.9;
+
+// Resolucao mais leve para sugerir quando a qualidade cai.
+function sugerirResolucao(actual: string): string {
+  if (actual === '1080p 60fps (4500 kbps)') {
+    return 'Baixe a resolucao para 720p 60fps (3500 kbps) na aba Transmissao.';
+  }
+  if (actual === '720p 60fps (3500 kbps)') {
+    return 'Baixe a resolucao para 720p 30fps (2500 kbps) na aba Transmissao.';
+  }
+  return 'Feche outros programas e confirme a ligacao. 720p 30fps (2500 kbps) e a opcao mais leve.';
+}
+
 interface LiveSenderCallbacks {
   onLog: (message: string, level?: LogLevel) => void;
   onStarted: (encoder: string) => void;
@@ -621,6 +639,9 @@ export function useStreamEngine({
   const sessionSumRef = useRef({ frames: 0, bytes: 0, lost: 0, seconds: 0 });
   // Fim da contagem da cena de espera. 0 quando nao ha contagem a correr.
   const waitingUntilRef = useRef<number>(0);
+  // Segundos seguidos com a qualidade em baixo, e se ja avisou.
+  const lowQualitySecondsRef = useRef(0);
+  const lowQualityWarnedRef = useRef(false);
 
   const watchMicRef = useRef(new SilenceWatcher(LEVEL_SILENCE_SECONDS));
   const watchGameRef = useRef(new SilenceWatcher(LEVEL_SILENCE_GAME_SECONDS));
@@ -1807,6 +1828,8 @@ export function useStreamEngine({
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
         sessionSumRef.current = { frames: 0, bytes: 0, lost: 0, seconds: 0 };
+        lowQualitySecondsRef.current = 0;
+        lowQualityWarnedRef.current = false;
         combinedStreamRef.current = combined;
         recorderMimeRef.current = mimeType;
         onLog(
@@ -2254,10 +2277,33 @@ export function useStreamEngine({
       setElapsedSeconds((now - startedAtRef.current) / 1000);
 
       const dtSec = Math.max(0.5, (now - statsWindowStartRef.current) / 1000);
-      const profile = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+      const cfg = getConfig();
+      const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
       const actualFps = framesDrawnRef.current / dtSec;
       const actualKbps = (recordedBytesWindowRef.current * 8) / 1000 / dtSec;
       const speed = profile.fps > 0 ? Math.min(1.0, actualFps / profile.fps) : 1.0;
+
+      // Qualidade em baixo: bitrate e fps muito abaixo do pedido, durante 20 s.
+      const kbpsBaixo = actualKbps < profile.bitrate * QUALITY_KBPS_RATIO;
+      const fpsBaixo = actualFps < profile.fps * QUALITY_FPS_RATIO;
+      if (runStateRef.current === 'live' && kbpsBaixo && fpsBaixo) {
+        lowQualitySecondsRef.current += dtSec;
+      } else {
+        lowQualitySecondsRef.current = 0;
+        // Recuperou: pode avisar outra vez se voltar a cair.
+        lowQualityWarnedRef.current = false;
+      }
+      if (lowQualitySecondsRef.current >= QUALITY_MIN_SECONDS && !lowQualityWarnedRef.current) {
+        lowQualityWarnedRef.current = true;
+        const sugestao = sugerirResolucao(cfg.resolution);
+        onLog(
+          `[LIVE] Qualidade em baixo: ${Math.round(actualKbps)} kbps e ${actualFps.toFixed(
+            1,
+          )} fps (pedido ${profile.bitrate} kbps e ${profile.fps} fps) durante ${QUALITY_MIN_SECONDS} s. ${sugestao}`,
+          'warning',
+        );
+        onFooter(`⚠ Qualidade em baixo. ${sugestao}`);
+      }
 
       // Soma para o resumo do fim da live.
       const soma = sessionSumRef.current;
@@ -2279,7 +2325,7 @@ export function useStreamEngine({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [getConfig]);
+  }, [getConfig, onFooter, onLog]);
 
   useEffect(() => {
     return () => {

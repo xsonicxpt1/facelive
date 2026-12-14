@@ -159,6 +159,7 @@ jobs:
           - Diagnostico do arranque: a consola diz se o servidor recebeu o pedido e quando o FFmpeg arrancou.
           - Resumo no fim da live: duracao, fps e bitrate medios, quedas, codigo do FFmpeg e ficheiro MP4.
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
+          - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.
           - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
           - A live grava tambem um MP4 na pasta Videos do Windows, na mesma codificacao do envio.
           - Cabecalho com a versao e o botao Ver release.

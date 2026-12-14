@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.5 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.6 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.5** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.6** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -307,6 +307,12 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo.
 
 **Quedas de imagem** contam os frames que a cena devia ter desenhado e não desenhou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
+
+Durante a live, se a imagem ficar abaixo de 60% do bitrate pedido **e** abaixo de 90% dos fps durante 20 segundos seguidos, a consola e o rodapé mostram um aviso e sugerem a resolução seguinte mais leve.
+
+- `[LIVE] Qualidade em baixo: 1800 kbps e 41.2 fps (pedido 3500 kbps e 60 fps) durante 20 s. Baixe a resolucao para 720p 30fps (2500 kbps) na aba Transmissao.`
+
+O aviso aparece uma vez por queda. Se a qualidade recuperar e voltar a cair, avisa outra vez.
 
 O atalho **F9** inicia ou para a live quando a janela está focada.
 
