@@ -160,6 +160,7 @@ jobs:
           - Som com mais qualidade: 160 kbps e 48 kHz, sem reamostrar duas vezes.
           - Video mais fluido: VP8 no painel, blocos de 250 ms e NVENC com preset de baixa latencia.
           - Imagem sem saltos: a taxa de saida do FFmpeg segue a resolucao escolhida (30 ou 60 fps), sem repetir imagens a 1000 fps.
+          - Live fluida com o jogo por cima: a composicao continua a 60 fps com a janela tapada ou minimizada, sem o Chromium travar timers nem a captura.
           - A consola mostra o servidor RTMPS usado e porque falhou um envio.
           - Em falha, a consola mostra o estado real do servidor local em /api/health.
           - Diagnostico do arranque: a consola diz se o servidor recebeu o pedido e quando o FFmpeg arrancou.

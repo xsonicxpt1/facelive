@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.20 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.21 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.20** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.21** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -188,6 +188,8 @@ O MP4 fica completo quando a live termina bem. Se a app for fechada à força, o
 
 Na live, o servidor usa o codificador escolhido. Se o hardware não o suportar, usa o CPU (libx264) e avisa na consola.
 
+A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
+
 ### Níveis e volumes
 
 - **Microfone** e **Jogo / sistema** têm barras de nível e sliders de 0% a 150%.
@@ -317,8 +319,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.20. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.20).`
+- `[UPDATE] Versao nova disponivel: 1.2.21. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.21).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -326,8 +328,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.20. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.20 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.21. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.21 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
@@ -404,6 +406,7 @@ Os atalhos só funcionam com a janela focada.
 - **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
 - **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
 - **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
+- **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.21 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
 
 ## 12. Áudio do Windows
 

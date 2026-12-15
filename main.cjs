@@ -566,6 +566,11 @@ function iniciarAtualizacoes(window) {
 }
 
 async function start() {
+  // O painel compoe a cena enquanto o jogo tapa ou minimiza a janela. Sem
+  // isto, o Chromium trava timers e a captura, e a live encrava.
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
   await app.whenReady();
 
   registerCaptureIpc();
@@ -641,6 +646,8 @@ async function start() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // A composicao da cena nao pode parar quando a janela fica atras do jogo.
+      backgroundThrottling: false,
     },
   });
 

@@ -1182,7 +1182,10 @@ export function useStreamEngine({
       waitingUntilRef.current = cfg.waiting_enabled
         ? Date.now() + Math.max(1, Math.round(cfg.waiting_minutes)) * 60_000
         : 0;
-      const intervalMs = Math.max(16, Math.round(1000 / Math.max(5, fps)));
+      // Arredonda para baixo de proposito: 17 ms davam 58.8 fps a 60 fps e o
+      // FFmpeg repetia imagens para encher a taxa. 16 ms fica acima de 60 fps
+      // e o captureStream(60) escolhe os frames certos. A 30 fps, 33 ms.
+      const intervalMs = Math.max(1, Math.floor(1000 / Math.max(5, fps)));
       drawCompositorFrame();
       compositorTimerRef.current = window.setInterval(() => {
         drawCompositorFrame();
