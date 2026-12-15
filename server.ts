@@ -160,10 +160,21 @@ function buildLiveArgs(
     '-hide_banner',
     '-loglevel',
     'warning',
+    // Progresso em stdout: o painel usa o fps real e os frames repetidos no
+    // resumo do fim. Sem -progress o FFmpeg so mostra isso na linha de estado.
+    '-progress',
+    'pipe:1',
+    '-nostats',
     '-fflags',
     '+genpts',
     '-i',
     'pipe:0',
+    // O WebM tem base de tempo 1/1000. Sem uma taxa de saida explicita, o
+    // FFmpeg assume 1000 fps e repete imagens. A taxa do perfil resolve isso.
+    '-r',
+    String(profile.fps),
+    '-fps_mode',
+    'cfr',
     '-max_muxing_queue_size',
     '1024',
   ];
@@ -530,7 +541,31 @@ async function createAppServer(): Promise<void> {
     diagnostico.ffmpegAt = Date.now();
     diagnostico.status = 'a-enviar';
     activeLive = ff;
-    ff.stdout.resume();
+
+    // Progresso do FFmpeg (fps real, frames repetidos). Os valores sao
+    // cumulativos; guarda-se o ultimo valor valido de cada chave.
+    let progressoBuf = '';
+    let fpsEnvio: number | null = null;
+    let framesRepetidos: number | null = null;
+    let framesSaida: number | null = null;
+    ff.stdout.on('data', (chunk: Buffer) => {
+      progressoBuf += chunk.toString();
+      const linhas = progressoBuf.split(/\r?\n/);
+      progressoBuf = linhas.pop() || '';
+      for (const linha of linhas) {
+        const igual = linha.indexOf('=');
+        if (igual < 0) continue;
+        const chave = linha.slice(0, igual).trim();
+        const valor = linha.slice(igual + 1).trim();
+        if (valor === 'N/A' || valor === '') continue;
+        const numero = Number(valor);
+        if (!Number.isFinite(numero)) continue;
+        if (chave === 'fps') fpsEnvio = numero;
+        else if (chave === 'dup_frames') framesRepetidos = numero;
+        else if (chave === 'frame') framesSaida = numero;
+      }
+    });
+
     ff.stdin.on('error', () => {
       // O FFmpeg pode fechar o stdin antes do pedido terminar.
     });
@@ -575,16 +610,16 @@ async function createAppServer(): Promise<void> {
         }
       }
       // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
-      send(
-        ok
-          ? { type: 'end', ok: true, code: diagnostico.endCode }
-          : {
-              type: 'end',
-              ok: false,
-              error: detail || 'O FFmpeg terminou.',
-              code: diagnostico.endCode,
-            },
-      );
+      // O fps real e os frames repetidos tambem vao, para confirmar fluidez.
+      send({
+        type: 'end',
+        ok,
+        ...(ok ? {} : { error: detail || 'O FFmpeg terminou.' }),
+        code: diagnostico.endCode,
+        fps: fpsEnvio,
+        dupFrames: framesRepetidos,
+        outFrames: framesSaida,
+      });
       res.end();
     };
 

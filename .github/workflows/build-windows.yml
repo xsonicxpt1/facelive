@@ -159,10 +159,11 @@ jobs:
           - Cliques seguidos na galeria de overlays contam sempre: da para ligar varios de uma vez.
           - Som com mais qualidade: 160 kbps e 48 kHz, sem reamostrar duas vezes.
           - Video mais fluido: VP8 no painel, blocos de 250 ms e NVENC com preset de baixa latencia.
+          - Imagem sem saltos: a taxa de saida do FFmpeg segue a resolucao escolhida (30 ou 60 fps), sem repetir imagens a 1000 fps.
           - A consola mostra o servidor RTMPS usado e porque falhou um envio.
           - Em falha, a consola mostra o estado real do servidor local em /api/health.
           - Diagnostico do arranque: a consola diz se o servidor recebeu o pedido e quando o FFmpeg arrancou.
-          - Resumo no fim da live: duracao, fps e bitrate medios, quedas, codigo do FFmpeg e ficheiro MP4.
+          - Resumo no fim da live: duracao, fps da captura, fps real do envio, bitrate medio, quedas, imagens repetidas pelo FFmpeg, codigo do FFmpeg e ficheiro MP4.
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.
           - Atualizacao automatica: a app instalada ve a versao nova nesta release, descarrega so a diferenca e instala ao fechar.

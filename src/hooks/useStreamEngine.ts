@@ -91,6 +91,10 @@ interface LiveSender {
   // Codigo de saida do FFmpeg e ficheiro MP4 da live, para o resumo do fim.
   exitCode?: () => number | null;
   recordFile?: () => string;
+  // fps real do envio e frames repetidos pelo FFmpeg, para o resumo.
+  sendFps?: () => number | null;
+  dupFrames?: () => number | null;
+  outFrames?: () => number | null;
 }
 
 // Cena de espera: fundo, titulo e contagem decrescente. Aparece enquanto nao ha
@@ -177,6 +181,10 @@ function openLiveSender(
   let recordFile = '';
   // Codigo de saida do FFmpeg, para o resumo do fim.
   let endCode: number | null = null;
+  // Progresso do FFmpeg: fps real, frames repetidos e frames de saida.
+  let envioFps: number | null = null;
+  let framesRepetidos: number | null = null;
+  let framesSaida: number | null = null;
 
   let resolveStarted: () => void = () => {};
   let rejectStarted: (err: Error) => void = () => {};
@@ -445,6 +453,9 @@ function openLiveSender(
             level?: string;
             message?: string;
             error?: string;
+            fps?: number | string | null;
+            dupFrames?: number | string | null;
+            outFrames?: number | string | null;
           };
           try {
             event = JSON.parse(line);
@@ -486,6 +497,14 @@ function openLiveSender(
             if (typeof event.code === 'number') {
               endCode = event.code;
             }
+            const lerNumero = (valor: number | string | null | undefined): number | null => {
+              if (valor === null || valor === undefined || valor === '') return null;
+              const numero = Number(valor);
+              return Number.isFinite(numero) ? numero : null;
+            };
+            envioFps = lerNumero(event.fps) ?? envioFps;
+            framesRepetidos = lerNumero(event.dupFrames) ?? framesRepetidos;
+            framesSaida = lerNumero(event.outFrames) ?? framesSaida;
             if (!event.ok) {
               endError = event.error || 'O FFmpeg terminou a transmissao.';
             }
@@ -520,6 +539,9 @@ function openLiveSender(
     started: startedPromise,
     exitCode: () => endCode,
     recordFile: () => recordFile,
+    sendFps: () => envioFps,
+    dupFrames: () => framesRepetidos,
+    outFrames: () => framesSaida,
   };
 }
 
@@ -1992,11 +2014,17 @@ export function useStreamEngine({
       const soma = sessionSumRef.current;
       const fpsMedio = soma.seconds > 0 ? soma.frames / soma.seconds : 0;
       const kbpsMedio = soma.seconds > 0 ? (soma.bytes * 8) / 1000 / soma.seconds : 0;
+      const fpsDoEnvio = sender?.sendFps ? sender.sendFps() : null;
+      const repetidas = sender?.dupFrames ? sender.dupFrames() : null;
       const partes = [
         formatarDuracao(segundos),
-        `${fpsMedio.toFixed(1)} fps`,
+        `captura ${fpsMedio.toFixed(1)} fps`,
+        fpsDoEnvio === null ? 'envio sem dados de fps' : `envio ${fpsDoEnvio.toFixed(1)} fps`,
         `${Math.round(kbpsMedio)} kbps`,
         `${soma.lost} quedas de imagem`,
+        repetidas === null
+          ? 'FFmpeg sem contagem de imagens repetidas'
+          : `FFmpeg repetiu ${repetidas} imagens`,
       ];
       const codigo = codigoFfmpeg === null ? 'sem codigo' : `codigo ${codigoFfmpeg}`;
       onLog(
