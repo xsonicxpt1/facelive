@@ -746,6 +746,47 @@ export function TabStream({
           <span>Procurar dispositivos</span>
         </button>
 
+        {/* Saída de gravação */}
+        <div className="space-y-1">
+          <label className="block text-sm font-bold text-white mb-1">
+            Saída de gravação
+          </label>
+                      <div className="flex gap-1.5">
+              <label className="flex items-center gap-2 text-sm text-white cursor-pointer">
+                <input
+                  type="radio"
+                  name="output_mode"
+                  checked={config.output_mode === 'live'}
+                  disabled={isRunning}
+                  onChange={() => onChangeConfig('output_mode', 'live')}
+                  className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+                />
+                <span>Live (para o Facebook)</span>
+              </label>
+              <label className="flex items-center gap-2 text-sm text-white cursor-pointer">
+                <input
+                  type="radio"
+                  name="output_mode"
+                  checked={config.output_mode === 'file'}
+                  disabled={isRunning}
+                  onChange={() => onChangeConfig('output_mode', 'file')}
+                  className="w-4 h-4 accent-[#2f6fed] cursor-pointer"
+                />
+                <span>Ficheiro (MP4 no disco)</span>
+              </label>
+            </div>
+            {config.output_mode === 'file' && !isRunning && (
+              <p className="text-[11px] text-[#ffb02e] leading-relaxed mt-1">
+                Ao clicar em Iniciar Live, o envio força Live (Facebook) mesmo com esta opção em Ficheiro.
+                Para gravar o MP4, use o botão Gravar.
+              </p>
+            )}
+          <p className="text-[11px] text-[#9a9aa5] leading-relaxed">
+            O botão &lsquo;● Gravar&rsquo; não precisa de Stream Key nem ligação ao Facebook. Serve
+            para testar cena, overlays, webcam, microfone e alertas (F11).
+          </p>
+        </div>
+
         {/* Ficheiro de gravação */}
         <div>
           <label className="block text-sm font-bold text-white mb-1">

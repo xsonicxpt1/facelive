@@ -1326,7 +1326,7 @@ async function createAppServer(): Promise<void> {
     const alertBottom = String(cfg.alert_position || '') === 'Fundo Centro';
     const mic = String(cfg.mic_device || '').trim();
     const desktop = String(cfg.desktop_device || '').trim();
-    const outputMode = String(cfg.output_mode || 'live');
+    const outputMode = String(cfg.output_mode || 'live'); // Iniciar Live forca sempre live, mesmo se o config ficar em file.
     const outputFile = String(cfg.output_file || 'teste_stream.mkv');
 
     const parts: string[] = [
@@ -1381,6 +1381,8 @@ async function createAppServer(): Promise<void> {
     if (outputMode === 'file') {
       parts.push('-f', 'matroska', `"${outputFile}"`);
     } else {
+      // Iniciar Live envia sempre ao Facebook; o campo output_mode do config
+      // so serve para escolher o nome do ficheiro quando se faz apenas gravacao.
       parts.push('-flvflags', 'no_duration_filesize', '-f', 'flv', 'rtmps://live-api-s.facebook.com:443/rtmp/***');
     }
 

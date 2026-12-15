@@ -178,7 +178,11 @@ Com a espera desligada, a cena mostra o texto de aviso **Cena sem captura de ecr
 
 Durante a live, a app grava também um **MP4** na pasta **Vídeos** do Windows, com o nome `FB Live <data> <hora>.mp4`. Usa a mesma imagem e o mesmo áudio que vão para o Facebook, numa só codificação. A consola mostra o caminho completo ao iniciar e ao parar.
 
-O MP4 fica completo quando a live termina bem. Se a app for fechada à força, o ficheiro do momento pode não abrir.
+Por defeito, a saída é **Live (para o Facebook)**. Se o separador **Transmissão** estiver em **Ficheiro (MP4 no disco)** e clicar em **Iniciar Live**, o programa força **Live** e não grava o MP4; só o botão **Gravar** escreve o ficheiro.
+
+**MP4 apenas com Gravar.** Se clicar em **Iniciar Live**, não aparece nenhum ficheiro MP4; use **Gravar** para criar um MP4.
+
+O MP4 fica completo quando a gravação termina bem. Se a app for fechada à força, o ficheiro do momento pode não abrir.
 
 ### Qualidade e codificador
 
