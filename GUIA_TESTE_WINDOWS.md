@@ -19,7 +19,7 @@ O programa abre num painel local. Não precisa de Python nem de instalar bibliot
 1. Abra https://github.com/xsonicxpt1/facelive/releases/tag/portable
 2. Descarregue **FB-Live-Streamer-Setup.exe** (instalador NSIS) ou **FB-Live-Streamer-Windows.zip** (portátil).
 
-A release é privada. Inicie sessão no GitHub para descarregar.
+A release é pública. Não precisa de sessão no GitHub para descarregar.
 
 O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > Executar mesmo assim**. Os ficheiros não têm assinatura digital.
 
