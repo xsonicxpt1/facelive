@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.18 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.19 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.18** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.19** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -307,14 +307,18 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
 
-**Fps do envio** é a taxa que o FFmpeg escreveu. **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa. A percentagem é sobre o total de frames do envio. Abaixo de 1% é bom; acima de 5% a imagem pode ficar aos saltos.
+**Fps do envio** é a taxa que o FFmpeg escreveu. **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa. A percentagem é sobre o total de frames do envio. Abaixo de 1% é bom. Acima de 1%, o resumo mostra um aviso:
+
+- `FFmpeg repetiu 200 imagens (2.5%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
+
+Acima de 5% a imagem pode ficar aos saltos.
 
 **Quedas de imagem** contam os frames que a cena devia ter desenhado e não desenhou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.18. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.18).`
+- `[UPDATE] Versao nova disponivel: 1.2.19. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.19).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -322,8 +326,8 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.18. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.18 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.19. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.19 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 

@@ -2031,7 +2031,9 @@ export function useStreamEngine({
           ? 'FFmpeg sem contagem de imagens repetidas'
           : percentualRepetidas === null
             ? `FFmpeg repetiu ${repetidas} imagens`
-            : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
+            : percentualRepetidas > 1
+              ? `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
+              : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
       ];
       const codigo = codigoFfmpeg === null ? 'sem codigo' : `codigo ${codigoFfmpeg}`;
       onLog(
