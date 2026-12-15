@@ -10,7 +10,7 @@ interface TabConsoleProps {
 export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Token do GitHub para ler a release privada. Fica no armazenamento seguro.
+  // Token do GitHub para ler a release privada. Opcional com o repositorio publico.
   const [token, setToken] = useState('');
   const [dicaToken, setDicaToken] = useState('');
   const [temToken, setTemToken] = useState(false);
@@ -122,8 +122,9 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
         <div className="bg-[#17171d] border border-white/5 rounded-xl p-3">
           <div className="text-xs font-semibold text-white">Atualizacoes do GitHub</div>
           <p className="text-[11px] text-[#8a8a95] mt-1">
-            O repositorio e privado. Cole um token que so leia os releases, para a app ver a versao
-            nova. Fica guardado no armazenamento seguro do Windows.
+            Com o repositorio publico, a app verifica as atualizacoes sem token. Se o repositorio
+            for privado, cole um token que so leia os releases. O token fica guardado no
+            armazenamento seguro do Windows.
           </p>
           <div className="flex flex-wrap items-center gap-2 mt-2">
             <input

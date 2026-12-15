@@ -4,6 +4,7 @@ const {
   desktopCapturer,
   dialog,
   ipcMain,
+  net,
   safeStorage,
   session,
   shell,
@@ -312,6 +313,9 @@ ipcMain.handle('fblive:set-active', (_event, ativa) => {
 });
 
 // Token do GitHub para ler a release privada. Vazio volta ao feed publico.
+// Com o repositorio publico, o token nao e preciso.
+let tokenDeAtualizacaoEmUso = false;
+
 function tokenDeAtualizacao() {
   return (process.env.FB_UPDATE_TOKEN || readSecretsData().update_token || '').trim();
 }
@@ -324,7 +328,56 @@ function aplicarTokenAtualizacao(token) {
   } else {
     autoUpdaterRef.setFeedURL(feed);
   }
+  tokenDeAtualizacaoEmUso = Boolean(token);
   return true;
+}
+
+// O repositorio publico le-se sem token. Devolve true se for publico,
+// false se for privado e null se nao houver resposta.
+async function repositorioPublico() {
+  const controlo = new AbortController();
+  const tempo = setTimeout(() => controlo.abort(), 5000);
+  try {
+    const resposta = await net.fetch('https://api.github.com/repos/xsonicxpt1/facelive', {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: controlo.signal,
+    });
+    if (resposta.status === 200) return true;
+    if (resposta.status === 404) return false;
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(tempo);
+  }
+}
+
+// Usa o feed publico quando o repositorio ja e publico, mesmo que fique um
+// token guardado de quando era privado. Se for privado, usa o token.
+async function atualizarFeedAtualizacao() {
+  const token = tokenDeAtualizacao();
+  if (!token) {
+    aplicarTokenAtualizacao('');
+    return;
+  }
+  const publico = await repositorioPublico();
+  aplicarTokenAtualizacao(publico === true ? '' : token);
+}
+
+function erroDeAcessoAtualizacao(detalhe) {
+  return (
+    /\b(401|403|404)\b/.test(detalhe) ||
+    /Resource not accessible by personal access token/i.test(detalhe) ||
+    /Unable to find latest version/i.test(detalhe)
+  );
+}
+
+function mensagemErroAtualizacao(detalhe) {
+  if (!erroDeAcessoAtualizacao(detalhe)) return detalhe || 'falha desconhecida';
+  if (tokenDeAtualizacaoEmUso) {
+    return 'token do GitHub recusado. Confirme o acesso ao repositorio facelive ou remova o token se o repositorio for publico.';
+  }
+  return 'nao foi possivel ler a release portable. Confirme que o repositorio e publico ou guarde um token do GitHub em Consola/Logs.';
 }
 
 // Guarda o token no ficheiro cifrado, a par da Stream Key, e usa-o ja.
@@ -357,24 +410,18 @@ ipcMain.handle('updates:set-token', (_event, token) => {
 
 // Verificacao pedida pelo botao do cabecalho. Devolve o resultado em vez de
 // esperar pelos avisos da janela.
-function verificarAtualizacoesAgora() {
+async function verificarAtualizacoesAgora() {
   if (!app.isPackaged) {
-    return Promise.resolve({
+    return {
       status: 'error',
       message: 'A verificacao so funciona na app instalada.',
-    });
+    };
   }
   const autoUpdater = autoUpdaterRef;
   if (!autoUpdater) {
-    return Promise.resolve({ status: 'error', message: 'O modulo de atualizacao nao arrancou.' });
+    return { status: 'error', message: 'O modulo de atualizacao nao arrancou.' };
   }
-  if (!tokenDeAtualizacao()) {
-    return Promise.resolve({
-      status: 'error',
-      message:
-        'Falta o token do GitHub. Guarde um token com acesso ao repositorio facelive em Consola/Logs.',
-    });
-  }
+  await atualizarFeedAtualizacao();
   return new Promise((resolve) => {
     let acabou = false;
     let tempo = null;
@@ -394,7 +441,10 @@ function verificarAtualizacoesAgora() {
     const aoEstarAtualizado = (info) =>
       fim({ status: 'current', version: String((info && info.version) || '') });
     const aoFalhar = (err) =>
-      fim({ status: 'error', message: (err && err.message) || 'falha desconhecida' });
+      fim({
+        status: 'error',
+        message: mensagemErroAtualizacao(String((err && err.message) || 'falha desconhecida')),
+      });
 
     tempo = setTimeout(() => fim({ status: 'error', message: 'Sem resposta em 15 s.' }), 15000);
     autoUpdater.once('update-available', aoHaverVersaoNova);
@@ -422,10 +472,9 @@ function iniciarAtualizacoes(window) {
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdaterRef = autoUpdater;
 
-  // O repositorio e privado: sem token o GitHub responde 404. O token vem da
-  // variavel FB_UPDATE_TOKEN, se existir, ou do que estiver guardado na app.
-  const token = tokenDeAtualizacao();
-  aplicarTokenAtualizacao(token);
+  // O feed publico funciona sem token. Se houver token guardado ou em
+  // FB_UPDATE_TOKEN, o probe escolhe: publico usa feed publico; privado usa token.
+  aplicarTokenAtualizacao('');
 
   const avisar = (titulo, mensagem) => {
     if (!window || window.isDestroyed()) return;
@@ -500,34 +549,20 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.on('error', (err) => {
     const detalhe = String((err && err.message) || 'falha desconhecida');
-    // Sem release legivel e sem token, o GitHub responde 404. Nao incomoda quem usa.
-    if (detalhe.includes('404') && tokenDeAtualizacao()) {
-      registarSePedidoPeloPainel(
-        '[UPDATE] Falha ao verificar: token do GitHub recusado (404). Confirme o acesso ao repositorio facelive.',
-      );
-      return;
-    }
-    registarSePedidoPeloPainel('[UPDATE] Falha ao verificar:', detalhe);
+    registarSePedidoPeloPainel(
+      '[UPDATE] Falha ao verificar:',
+      mensagemErroAtualizacao(detalhe),
+    );
   });
 
-  let avisoSemToken = false;
-  const verificar = () => {
-    if (!tokenDeAtualizacao()) {
-      // Sem token o pedido ao repositorio privado so dava 404. Avisa uma vez.
-      if (!avisoSemToken) {
-        avisoSemToken = true;
-        console.log(
-          '[UPDATE] Sem token do GitHub: a verificacao automatica fica parada. Guarde o token em Consola/Logs.',
-        );
-      }
-      return;
-    }
+  const verificar = async () => {
+    await atualizarFeedAtualizacao();
     autoUpdater.checkForUpdates().catch((err) => {
       console.log('[UPDATE] Falha ao verificar:', err && err.message);
     });
   };
-  verificar();
-  setInterval(verificar, 6 * 60 * 60 * 1000);
+  void verificar();
+  setInterval(() => void verificar(), 6 * 60 * 60 * 1000);
 }
 
 async function start() {

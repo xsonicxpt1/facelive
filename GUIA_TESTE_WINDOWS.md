@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.19 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.20 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.19** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.20** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -317,8 +317,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.19. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.19).`
+- `[UPDATE] Versao nova disponivel: 1.2.20. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.20).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -326,22 +326,24 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.19. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.19 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.20. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.20 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
-O repositorio e privado, por isso a verificacao precisa de credenciais. Sem token, a consola mostra `[UPDATE] Falta o token do GitHub. Guarde um token com acesso ao repositorio facelive em Consola/Logs.` e a verificacao automatica fica parada. Com um token sem acesso, a consola mostra `[UPDATE] Falha ao verificar: token do GitHub recusado (404). Confirme o acesso ao repositorio facelive.`
+Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
 
-Para resolver, no separador **Consola/Logs**, cartao **Atualizacoes do GitHub**:
+Se o repositorio for privado, a app precisa de um token do GitHub com acesso a `xsonicxpt1/facelive`. Sem token, a consola mostra `[UPDATE] Falha ao verificar: nao foi possivel ler a release portable. Confirme que o repositorio e publico ou guarde um token do GitHub em Consola/Logs.` Com um token sem acesso, mostra `[UPDATE] Falha ao verificar: token do GitHub recusado. Confirme o acesso ao repositorio facelive ou remova o token se o repositorio for publico.`
 
-1. Crie um token do GitHub com permissao de leitura dos releases (fine-grained, so `Contents: Read` neste repositorio).
-2. Cole no campo e clique em **Guardar token**.
+No separador **Consola/Logs**, cartao **Atualizacoes do GitHub**:
+
+1. Com o repositorio publico, clique em **Verificar atualizacoes**. Nao precisa de token.
+2. Se o repositorio for privado, crie um token do GitHub com permissao de leitura dos releases (fine-grained, so `Contents: Read` neste repositorio), cole no campo e clique em **Guardar token**.
 3. Clique em **Verificar atualizacoes**. O resultado aparece na consola.
 
 O token fica cifrado com o armazenamento seguro do Windows, no mesmo ficheiro da Stream Key. O cartao mostra `Guardado (abcd...xy)` e o botao **Remover** apaga-o.
 
-Alternativa, sem campo: a variavel de ambiente do Windows `FB_UPDATE_TOKEN` tambem serve.
+Alternativa, sem campo: a variavel de ambiente do Windows `FB_UPDATE_TOKEN` tambem serve para o repositorio privado.
 
 Durante a live, se a imagem ficar abaixo de 60% do bitrate pedido **e** abaixo de 90% dos fps durante 20 segundos seguidos, a consola e o rodapé mostram um aviso e sugerem a resolução seguinte mais leve.
 

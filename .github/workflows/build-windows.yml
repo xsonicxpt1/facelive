@@ -167,8 +167,9 @@ jobs:
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.
           - Atualizacao automatica: a app instalada ve a versao nova nesta release, descarrega so a diferenca e instala ao fechar.
+          - Atualizacao sem token: com o repositorio publico, a app verifica, descarrega e instala sem token do GitHub.
           - Botao Verificar atualizacoes no cabecalho: verifica na hora e escreve o resultado na consola.
-          - Campo do token do GitHub em Consola/Logs, guardado no armazenamento seguro do Windows: sem variavel de ambiente.
+          - Campo do token do GitHub em Consola/Logs, opcional e so para repositorio privado, guardado no armazenamento seguro do Windows.
           - Atualizacao durante a live: so uma linha na consola, sem janelas. Instala quando a app fechar.
           - A live arranca o gravador antes de ligar ao servidor: o pedido ja leva dados e nao fica vazio a espera.
           - A live grava tambem um MP4 na pasta Videos do Windows, na mesma codificacao do envio.
