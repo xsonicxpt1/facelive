@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.21 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.22 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.21** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.22** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -186,7 +186,9 @@ O MP4 fica completo quando a live termina bem. Se a app for fechada à força, o
 - **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
 
-Na live, o servidor usa o codificador escolhido. Se o hardware não o suportar, usa o CPU (libx264) e avisa na consola.
+Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264).
+
+Cada ligação ao Facebook grava o seu MP4. Se houver reconexão, ficam vários ficheiros e o resumo mostra todos.
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
@@ -214,10 +216,12 @@ A pré-visualização mostra a mesma composição da gravação: jogo, webcam, o
 
 ## 5. Testar tudo e testar upload
 
-- **Testar tudo (10 s)** fecha a pré-visualização, verifica o ambiente e grava 10 s da composição.
+- **Testar tudo (10 s)** fecha a pré-visualização, testa o FFmpeg com o codificador e a qualidade escolhidos e grava 10 s da composição.
 - **Testar upload** envia 3 MB para o servidor local do programa.
 
-**Esperado no teste completo:** o rodapé mostra `Tudo pronto: ambiente, '...' e 10 s de gravação (X MB).`
+**Esperado no teste completo:** a consola mostra `[TESTE] FFmpeg OK: h264_nvenc em 800 ms (720p 60fps (3500 kbps)).` e o rodapé mostra `Tudo pronto: ambiente, '...' e 10 s de gravação (X MB).`
+
+Se o hardware falhar no teste, a consola mostra `[TESTE] O codificador '...' falhou no teste real. A usar CPU (libx264).` e o teste continua com CPU. Se o FFmpeg falhar mesmo com CPU, o teste para e mostra o erro.
 
 **Esperado no upload:** o rodapé mostra a velocidade medida e uma mensagem sobre a qualidade a usar.
 
@@ -294,8 +298,11 @@ Esta opção precisa da API ligada.
 
 **Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta e a consola mostra:
 
+- `[LIVE] Teste do FFmpeg antes da live: h264_nvenc OK em 800 ms.`
 - `[LIVE] Servidor pronto. A enviar para o Facebook com libx264.`
 - `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
+
+Se o teste do codificador falhar, aparece `[LIVE] Teste do FFmpeg antes da live: h264_nvenc falhou; usar CPU (libx264).` e a live arranca com CPU.
 
 O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave aparece como `***` na consola.
 
@@ -303,11 +310,14 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg, código de saída do FFmpeg e o ficheiro MP4.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg, código de saída do FFmpeg e o ficheiro MP4. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
 - `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0. MP4: C:\Users\...\Videos\FB Live 2026-12-14 03-05-12.mp4`
-- No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo.
+- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0. MP4: C:\Users\...\FB Live ... 03-05-12.mp4, C:\Users\...\FB Live ... 03-18-40.mp4`
+- `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
+- No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo. Com vários MP4, mostra `MP4: 2 ficheiros`.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
+- Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).` e a ligação seguinte já usa CPU.
 
 **Fps do envio** é a taxa que o FFmpeg escreveu. **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa. A percentagem é sobre o total de frames do envio. Abaixo de 1% é bom. Acima de 1%, o resumo mostra um aviso:
 
@@ -319,8 +329,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.21. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.21).`
+- `[UPDATE] Versao nova disponivel: 1.2.22. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.22).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -328,8 +338,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.21. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.21 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.22. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.22 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
@@ -361,7 +371,7 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - **Stream Key inválida:** copie a chave outra vez. Não use a URL completa.
 - **FFmpeg nao encontrado:** use o zip portátil mais recente. O FFmpeg vai em `resources\ffmpeg.exe`.
 - **Connection refused / timeout:** confirme a internet. O Facebook usa a porta 443.
-- **Codificador falhou:** escolha **CPU (libx264)** e tente outra vez.
+- **Codificador falhou:** o programa testa o codificador antes da live e muda para CPU sozinho. Se o hardware falhar a meio, a ligação seguinte usa CPU. Se o teste falhar mesmo com CPU, use o zip portátil para ter o FFmpeg incluído.
 - **"Nao foi possivel falar com o servidor local" ou "nao abriu o envio em 25 s":** a app faz uma tentativa de envio. Se falhar, veja a consola:
   - `[LIVE] Envio recusado antes de comecar: <motivo> (<ms> ms)` mostra o erro e quanto tempo durou o pedido.
   - `[LIVE] Servidor local ... em /api/health` mostra se o servidor local responde.
@@ -406,7 +416,7 @@ Os atalhos só funcionam com a janela focada.
 - **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
 - **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
 - **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU.
-- **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.21 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
+- **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.22 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
 
 ## 12. Áudio do Windows
 

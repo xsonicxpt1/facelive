@@ -44,7 +44,40 @@ const RTMPS_BASE = (
 const GRAPH_BASE = (process.env.GRAPH_BASE || 'https://graph.facebook.com').replace(/\/+$/, '');
 const LIVE_KEY_RE = /^[A-Za-z0-9._~-]{8,300}$/;
 const GRAPH_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
-const encoderProbeCache = new Map<string, boolean>();
+const ENCODER_TEST_TIMEOUT_MS = 8000;
+// Um teste recente serve para o arranque e para a reconexao. Passado este
+// tempo, a proxima live volta a testar o caminho real do codificador.
+const ENCODER_TEST_TTL_MS = 60_000;
+const ENCODER_TEST_FAIL_TTL_MS = 5 * 60_000;
+
+interface EncoderProfile {
+  width: number;
+  height: number;
+  fps: number;
+  bitrate: number;
+  gop: number;
+}
+
+interface EncoderTestResult {
+  ok: boolean;
+  ms: number;
+  error: string;
+  at: number;
+}
+
+interface ResolvedEncoder {
+  codec: string;
+  requested: string;
+  fallback: boolean;
+  testMs: number;
+  error: string;
+}
+
+// Resultado do teste real por codificador e perfil. Um codificador que falhe
+// a meio de uma live fica marcado em encoderRuntimeFailures e as ligacoes
+// seguintes usam CPU sem esperar por outro teste.
+const encoderProbeCache = new Map<string, EncoderTestResult>();
+const encoderRuntimeFailures = new Set<string>();
 let activeLive: ChildProcessWithoutNullStreams | null = null;
 
 // Ultimo pedido de envio de live. Serve para o painel explicar uma falha sem
@@ -93,14 +126,75 @@ function ffmpegBinary(): string {
   return 'ffmpeg';
 }
 
-async function encoderAvailable(codec: string): Promise<boolean> {
-  if (codec === 'libx264') {
-    return true;
+function buildVideoEncoderArgs(codec: string): string[] {
+  if (codec === 'h264_nvenc') {
+    // Preset rapido e sem atraso: mais fluido em jogos.
+    return ['-c:v', 'h264_nvenc', '-preset', 'p2', '-tune', 'll'];
   }
-  const cached = encoderProbeCache.get(codec);
-  if (cached !== undefined) {
-    return cached;
+  if (codec === 'h264_amf') {
+    return ['-c:v', 'h264_amf', '-quality', 'speed'];
   }
+  return ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency'];
+}
+
+function ehCodificadorHardware(codec: string): boolean {
+  return codec === 'h264_nvenc' || codec === 'h264_amf';
+}
+
+// Erros do proprio codificador de hardware. Falhas de rede ou da Stream Key
+// nao entram aqui, para nao trocar de codificador sem necessidade.
+function erroDeCodificadorHardware(codec: string, stderr: string): boolean {
+  if (!ehCodificadorHardware(codec)) return false;
+  if (codec === 'h264_nvenc') {
+    return /(nvenc|cuda|nvcuda|openencodesession|no capable devices|encoder.*(error|failed)|(error|failed).*encoder)/i.test(
+      stderr,
+    );
+  }
+  return /(h264_amf|amfrt|\bamf\b|d3d11|encoder.*(error|failed)|(error|failed).*encoder)/i.test(stderr);
+}
+
+function encoderErrorDetail(err: unknown): string {
+  if (!err || typeof err !== 'object') return String(err).slice(0, 220);
+  const e = err as { stderr?: string | Buffer; message?: string; killed?: boolean };
+  const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+  const linhas = stderr
+    .split(/\r?\n/)
+    .map((linha) => linha.trim())
+    .filter(Boolean);
+  const ultima = linhas[linhas.length - 1] || '';
+  if (ultima) return ultima.slice(0, 220);
+  if (e.killed) return 'tempo esgotado no teste do codificador';
+  return String(e.message || 'falha no teste do codificador')
+    .split(/\r?\n/)[0]
+    .slice(0, 220);
+}
+
+// Testa o caminho real do FFmpeg antes da live: tamanho, fps, bitrate, som
+// AAC e mux FLV iguais aos da transmissao, so com imagem de teste e sem RTMPS.
+async function testEncoder(codec: string, profile: EncoderProfile): Promise<EncoderTestResult> {
+  if (encoderRuntimeFailures.has(codec)) {
+    return {
+      ok: false,
+      ms: 0,
+      error: 'falhou durante uma transmissao anterior',
+      at: Date.now(),
+    };
+  }
+  const cacheKey = `${codec}:${profile.width}x${profile.height}@${profile.fps}:${profile.bitrate}`;
+  const cached = encoderProbeCache.get(cacheKey);
+  if (cached) {
+    const validade = cached.ok ? ENCODER_TEST_TTL_MS : ENCODER_TEST_FAIL_TTL_MS;
+    if (Date.now() - cached.at <= validade) {
+      return cached;
+    }
+  }
+
+  const startedAt = Date.now();
+  const tempFile = path.join(
+    os.tmpdir(),
+    `fblive-encoder-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.flv`,
+  );
+  let result: EncoderTestResult;
   try {
     await execFileAsync(
       ffmpegBinary(),
@@ -108,26 +202,92 @@ async function encoderAvailable(codec: string): Promise<boolean> {
         '-hide_banner',
         '-loglevel',
         'error',
+        '-y',
         '-f',
         'lavfi',
         '-i',
-        'color=c=black:s=640x360:r=30',
-        '-frames:v',
-        '1',
-        '-c:v',
-        codec,
+        `testsrc2=size=${profile.width}x${profile.height}:rate=${profile.fps}`,
         '-f',
-        'null',
-        '-',
+        'lavfi',
+        '-i',
+        'anullsrc=channel_layout=stereo:sample_rate=48000',
+        '-t',
+        '1.2',
+        ...buildVideoEncoderArgs(codec),
+        '-b:v',
+        `${profile.bitrate}k`,
+        '-maxrate',
+        `${profile.bitrate}k`,
+        '-bufsize',
+        `${profile.bitrate * 2}k`,
+        '-pix_fmt',
+        'yuv420p',
+        '-g',
+        String(profile.gop),
+        '-c:a',
+        'aac',
+        '-b:a',
+        '160k',
+        '-ar',
+        '48000',
+        '-ac',
+        '2',
+        '-f',
+        'flv',
+        tempFile,
       ],
-      { timeout: 12000 },
+      { timeout: ENCODER_TEST_TIMEOUT_MS, windowsHide: true },
     );
-    encoderProbeCache.set(codec, true);
-    return true;
-  } catch {
-    encoderProbeCache.set(codec, false);
-    return false;
+    result = { ok: true, ms: Date.now() - startedAt, error: '', at: Date.now() };
+  } catch (err) {
+    result = {
+      ok: false,
+      ms: Date.now() - startedAt,
+      error: encoderErrorDetail(err),
+      at: Date.now(),
+    };
+  } finally {
+    try {
+      fs.unlinkSync(tempFile);
+    } catch {
+      // ignore
+    }
   }
+  encoderProbeCache.set(cacheKey, result);
+  return result;
+}
+
+async function resolveEncoder(requested: string, profile: EncoderProfile): Promise<ResolvedEncoder> {
+  const target = await testEncoder(requested, profile);
+  if (target.ok) {
+    return { codec: requested, requested, fallback: false, testMs: target.ms, error: '' };
+  }
+  if (requested === 'libx264') {
+    return {
+      codec: '',
+      requested,
+      fallback: false,
+      testMs: target.ms,
+      error: `CPU (libx264): ${target.error}`,
+    };
+  }
+  const cpu = await testEncoder('libx264', profile);
+  if (cpu.ok) {
+    return {
+      codec: 'libx264',
+      requested,
+      fallback: true,
+      testMs: target.ms + cpu.ms,
+      error: target.error,
+    };
+  }
+  return {
+    codec: '',
+    requested,
+    fallback: false,
+    testMs: target.ms + cpu.ms,
+    error: `${requested}: ${target.error}; CPU (libx264): ${cpu.error}`,
+  };
 }
 
 // Ficheiro MP4 da live, na pasta de videos do utilizador. Os editores abrem
@@ -152,7 +312,7 @@ function liveRecordFile(): string {
 
 function buildLiveArgs(
   key: string,
-  profile: { fps: number; bitrate: number; gop: number },
+  profile: EncoderProfile,
   codec: string,
   recordFile?: string | null,
 ): string[] {
@@ -179,14 +339,7 @@ function buildLiveArgs(
     '1024',
   ];
 
-  if (codec === 'h264_nvenc') {
-    // Preset rapido e sem atraso: mais fluido em jogos.
-    args.push('-c:v', 'h264_nvenc', '-preset', 'p2', '-tune', 'll');
-  } else if (codec === 'h264_amf') {
-    args.push('-c:v', 'h264_amf', '-quality', 'speed');
-  } else {
-    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency');
-  }
+  args.push(...buildVideoEncoderArgs(codec));
 
   args.push(
     '-b:v',
@@ -509,7 +662,14 @@ async function createAppServer(): Promise<void> {
     const resolutionKey = String(req.query.resolution || '');
     const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
     const requested = ENCODER_CODECS[String(req.query.encoder || '')] || 'libx264';
-    const codec = (await encoderAvailable(requested)) ? requested : 'libx264';
+    const escolhido = await resolveEncoder(requested, profile);
+    const codec = escolhido.codec;
+    if (!codec) {
+      const erro = `O teste do FFmpeg falhou (${escolhido.error}). Verifique o FFmpeg ou escolha CPU (libx264).`;
+      recusarStream(diagnostico, erro);
+      res.status(503).json({ ok: false, error: erro });
+      return;
+    }
 
     res.status(200);
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -527,7 +687,9 @@ async function createAppServer(): Promise<void> {
     send({
       type: 'starting',
       encoder: codec,
-      fallback: codec !== requested,
+      requestedEncoder: escolhido.requested,
+      fallback: escolhido.fallback,
+      testMs: escolhido.testMs,
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
@@ -571,6 +733,8 @@ async function createAppServer(): Promise<void> {
     });
 
     let stderrBuf = '';
+    let stderrTudo = '';
+    let hardwareFailed = false;
     let finished = false;
 
     const cleanLine = (line: string) => line.split(key).join('***').trim();
@@ -609,6 +773,12 @@ async function createAppServer(): Promise<void> {
           // ignore
         }
       }
+      // Se o FFmpeg caiu por erro do codificador de hardware, guarda a falha.
+      // A proxima ligacao (reconexao ou novo Iniciar Live) usa CPU.
+      if (!ok && erroDeCodificadorHardware(codec, stderrTudo)) {
+        encoderRuntimeFailures.add(codec);
+        hardwareFailed = true;
+      }
       // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
       // O fps real e os frames repetidos tambem vao, para confirmar fluidez.
       send({
@@ -619,12 +789,15 @@ async function createAppServer(): Promise<void> {
         fps: fpsEnvio,
         dupFrames: framesRepetidos,
         outFrames: framesSaida,
+        encoderFailed: hardwareFailed,
       });
       res.end();
     };
 
     ff.stderr.on('data', (chunk: Buffer) => {
-      stderrBuf += chunk.toString();
+      const texto = chunk.toString();
+      stderrTudo = (stderrTudo + texto).slice(-16000);
+      stderrBuf += texto;
       const lines = stderrBuf.split(/\r?\n/);
       stderrBuf = lines.pop() || '';
       lines.forEach(emitLine);
@@ -716,12 +889,49 @@ async function createAppServer(): Promise<void> {
     }
 
     const resolutionKey = String(body.resolution || '');
+    const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
     const requested = ENCODER_CODECS[String(body.encoder || '')] || 'libx264';
-    const codec = (await encoderAvailable(requested)) ? requested : 'libx264';
+    const escolhido = await resolveEncoder(requested, profile);
+    if (!escolhido.codec) {
+      res.status(503).json({
+        ok: false,
+        error: `O teste do FFmpeg falhou (${escolhido.error}). Verifique o FFmpeg ou escolha CPU (libx264).`,
+      });
+      return;
+    }
     res.json({
       ok: true,
-      encoder: codec,
-      fallback: codec !== requested,
+      tested: true,
+      encoder: escolhido.codec,
+      requestedEncoder: escolhido.requested,
+      fallback: escolhido.fallback,
+      testMs: escolhido.testMs,
+      resolution: resolutionKey || '720p 60fps (3500 kbps)',
+    });
+  });
+
+  // Testa o caminho real do FFmpeg sem Stream Key e sem abrir uma live.
+  // O botao "Testar tudo" usa este pedido antes dos 10 s de gravacao.
+  app.post('/api/live/check', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { resolution?: string; encoder?: string };
+    const resolutionKey = String(body.resolution || '');
+    const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
+    const requested = ENCODER_CODECS[String(body.encoder || '')] || 'libx264';
+    const escolhido = await resolveEncoder(requested, profile);
+    if (!escolhido.codec) {
+      res.status(503).json({
+        ok: false,
+        error: `O teste do FFmpeg falhou (${escolhido.error}). Verifique o FFmpeg ou escolha CPU (libx264).`,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      tested: true,
+      encoder: escolhido.codec,
+      requestedEncoder: escolhido.requested,
+      fallback: escolhido.fallback,
+      testMs: escolhido.testMs,
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
     });
   });

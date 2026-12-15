@@ -85,16 +85,81 @@ interface LiveSenderCallbacks {
   onEnded: (error: string | null) => void;
 }
 
+// Dados finais de uma ligacao ao FFmpeg. Ficam guardados por ligacao para o
+// resumo somar todas, incluindo as que terminaram em reconexao.
+interface LiveConnectionStats {
+  sendFps: number | null;
+  dupFrames: number | null;
+  outFrames: number | null;
+  sendSeconds: number;
+  exitCode: number | null;
+  recordFile: string;
+}
+
+interface LiveSummaryTotals {
+  total: number;
+  envioFps: number | null;
+  repetidas: number | null;
+  totalFrames: number | null;
+  falhas: number;
+  codigoFinal: number | null;
+  mp4Files: string[];
+}
+
+function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
+  let total = 0;
+  let envioPeso = 0;
+  let envioSoma = 0;
+  let repetidasSoma = 0;
+  let temRepetidas = false;
+  let framesSoma = 0;
+  let temFrames = false;
+  let falhas = 0;
+  let codigoFinal: number | null = null;
+  const mp4Files: string[] = [];
+
+  for (const ligacao of ligacoes) {
+    total += 1;
+    if (ligacao.sendFps !== null && ligacao.sendSeconds > 0) {
+      envioSoma += ligacao.sendFps * ligacao.sendSeconds;
+      envioPeso += ligacao.sendSeconds;
+    }
+    if (ligacao.dupFrames !== null) {
+      repetidasSoma += ligacao.dupFrames;
+      temRepetidas = true;
+    }
+    if (ligacao.outFrames !== null) {
+      framesSoma += ligacao.outFrames;
+      temFrames = true;
+    }
+    if (ligacao.exitCode !== null && ligacao.exitCode !== 0) {
+      falhas += 1;
+    }
+    codigoFinal = ligacao.exitCode;
+    if (ligacao.recordFile && !mp4Files.includes(ligacao.recordFile)) {
+      mp4Files.push(ligacao.recordFile);
+    }
+  }
+
+  return {
+    total,
+    envioFps: envioPeso > 0 ? envioSoma / envioPeso : null,
+    repetidas: temRepetidas ? repetidasSoma : null,
+    totalFrames: temFrames ? framesSoma : null,
+    falhas,
+    codigoFinal: total > 0 ? codigoFinal : null,
+    mp4Files,
+  };
+}
+
 interface LiveSender {
   push: (blob: Blob) => void;
   stop: () => Promise<void>;
   // Codigo de saida do FFmpeg e ficheiro MP4 da live, para o resumo do fim.
   exitCode?: () => number | null;
   recordFile?: () => string;
-  // fps real do envio e frames repetidos pelo FFmpeg, para o resumo.
-  sendFps?: () => number | null;
-  dupFrames?: () => number | null;
-  outFrames?: () => number | null;
+  // fps real, imagens repetidas e tempo de envio desta ligacao.
+  stats?: () => LiveConnectionStats;
 }
 
 // Cena de espera: fundo, titulo e contagem decrescente. Aparece enquanto nao ha
@@ -185,6 +250,9 @@ function openLiveSender(
   let envioFps: number | null = null;
   let framesRepetidos: number | null = null;
   let framesSaida: number | null = null;
+  // Tempo de vida desta ligacao, para pesar o fps no resumo conjunto.
+  let sendStartedAt: number | null = null;
+  let sendEndedAt: number | null = null;
 
   let resolveStarted: () => void = () => {};
   let rejectStarted: (err: Error) => void = () => {};
@@ -256,6 +324,7 @@ function openLiveSender(
       endedPromise,
       new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
     ]);
+    if (sendEndedAt === null) sendEndedAt = Date.now();
     if (recordFile) {
       callbacks.onLog(`[LIVE] Gravacao MP4 guardada: ${recordFile}`, 'info');
     }
@@ -296,7 +365,27 @@ function openLiveSender(
       fail(detail?.error || `O servidor recusou o envio (HTTP ${prepare.status}).`);
       return;
     }
-    await prepare.json().catch(() => null);
+    const prepareData = (await prepare.json().catch(() => null)) as {
+      ok?: boolean;
+      tested?: boolean;
+      encoder?: string;
+      requestedEncoder?: string;
+      fallback?: boolean;
+      testMs?: number;
+    } | null;
+    if (prepareData?.fallback) {
+      callbacks.onLog(
+        `[LIVE] Teste do FFmpeg antes da live: ${prepareData.requestedEncoder || 'hardware'} falhou; usar CPU (libx264).`,
+        'warning',
+      );
+    } else if (prepareData?.tested && prepareData.encoder) {
+      callbacks.onLog(
+        `[LIVE] Teste do FFmpeg antes da live: ${prepareData.encoder} OK${
+          typeof prepareData.testMs === 'number' ? ` em ${prepareData.testMs} ms` : ''
+        }.`,
+        'info',
+      );
+    }
 
     // Um pedido so. O servidor cria o FFmpeg e mantem a resposta aberta para
     // os logs (NDJSON). Os blocos do gravador vao por pedidos separados.
@@ -456,6 +545,7 @@ function openLiveSender(
             fps?: number | string | null;
             dupFrames?: number | string | null;
             outFrames?: number | string | null;
+            encoderFailed?: boolean;
           };
           try {
             event = JSON.parse(line);
@@ -464,6 +554,7 @@ function openLiveSender(
           }
           if (event.type === 'starting') {
             window.clearTimeout(startTimer);
+            if (sendStartedAt === null) sendStartedAt = Date.now();
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
             if (event.record) {
@@ -494,6 +585,13 @@ function openLiveSender(
               event.level === 'error' ? 'error' : 'warning',
             );
           } else if (event.type === 'end') {
+            sendEndedAt = Date.now();
+            if (event.encoderFailed) {
+              callbacks.onLog(
+                '[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).',
+                'warning',
+              );
+            }
             if (typeof event.code === 'number') {
               endCode = event.code;
             }
@@ -524,6 +622,7 @@ function openLiveSender(
       }
     } finally {
       window.clearTimeout(startTimer);
+      if (sendEndedAt === null) sendEndedAt = Date.now();
       resolveEnded();
       if (started && !stopping) {
         callbacks.onEnded(endError);
@@ -539,9 +638,17 @@ function openLiveSender(
     started: startedPromise,
     exitCode: () => endCode,
     recordFile: () => recordFile,
-    sendFps: () => envioFps,
-    dupFrames: () => framesRepetidos,
-    outFrames: () => framesSaida,
+    stats: () => ({
+      sendFps: envioFps,
+      dupFrames: framesRepetidos,
+      outFrames: framesSaida,
+      sendSeconds:
+        sendStartedAt !== null && sendEndedAt !== null
+          ? Math.max(0, (sendEndedAt - sendStartedAt) / 1000)
+          : 0,
+      exitCode: endCode,
+      recordFile,
+    }),
   };
 }
 
@@ -638,6 +745,8 @@ export function useStreamEngine({
   const recordedBytesWindowRef = useRef<number>(0);
   // Somas da sessao para o resumo do fim: frames, bytes, quedas e segundos.
   const sessionSumRef = useRef({ frames: 0, bytes: 0, lost: 0, seconds: 0 });
+  // Todas as ligacoes que arrancaram nesta live, para somar no resumo.
+  const liveConnectionsRef = useRef<LiveSender[]>([]);
   // Fim da contagem da cena de espera. 0 quando nao ha contagem a correr.
   const waitingUntilRef = useRef<number>(0);
   // Segundos seguidos com a qualidade em baixo, e se ja avisou.
@@ -1663,6 +1772,7 @@ export function useStreamEngine({
           // O gravador recomeca antes de o servidor responder.
           startRecorder(combined, handle, profile);
           await handle.started;
+          liveConnectionsRef.current.push(handle);
           if (reconnectAbortRef.current || stoppingRef.current) {
             void handle.stop();
             reconnectingRef.current = false;
@@ -1832,6 +1942,7 @@ export function useStreamEngine({
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
         sessionSumRef.current = { frames: 0, bytes: 0, lost: 0, seconds: 0 };
+        liveConnectionsRef.current = [];
         lowQualitySecondsRef.current = 0;
         lowQualityWarnedRef.current = false;
         combinedStreamRef.current = combined;
@@ -1858,6 +1969,7 @@ export function useStreamEngine({
           startRecorder(combined, handle, profile);
           try {
             await handle.started;
+            liveConnectionsRef.current.push(handle);
           } catch (err) {
             if (stoppingRef.current) return false;
             const msg = err instanceof Error ? err.message : String(err);
@@ -1979,9 +2091,24 @@ export function useStreamEngine({
       await new Promise((resolve) => window.setTimeout(resolve, 250));
       await sender.stop();
     }
-    // Codigo do FFmpeg e ficheiro MP4. So sao conhecidos depois do fim.
-    const codigoFfmpeg = sender?.exitCode ? sender.exitCode() : null;
-    const mp4File = sender?.recordFile ? sender.recordFile() : '';
+    // Soma os dados de todas as ligacoes desta live, incluindo reconexoes.
+    // A ligacao atual entra na lista mesmo que tenha sido parada agora.
+    const ligacoes = [...liveConnectionsRef.current];
+    if (sender && !ligacoes.includes(sender)) ligacoes.push(sender);
+    const statsLigacoes: LiveConnectionStats[] = [];
+    for (const ligacao of ligacoes) {
+      if (!ligacao.stats) continue;
+      const dados = ligacao.stats();
+      if (
+        dados.sendSeconds > 0 ||
+        dados.exitCode !== null ||
+        dados.recordFile ||
+        dados.outFrames !== null
+      ) {
+        statsLigacoes.push(dados);
+      }
+    }
+    const totais = somarLigacoes(statsLigacoes);
 
     stopCompositorLoop();
     releaseCaptureStreams();
@@ -2017,9 +2144,9 @@ export function useStreamEngine({
       const soma = sessionSumRef.current;
       const fpsMedio = soma.seconds > 0 ? soma.frames / soma.seconds : 0;
       const kbpsMedio = soma.seconds > 0 ? (soma.bytes * 8) / 1000 / soma.seconds : 0;
-      const fpsDoEnvio = sender?.sendFps ? sender.sendFps() : null;
-      const repetidas = sender?.dupFrames ? sender.dupFrames() : null;
-      const totalFrames = sender?.outFrames ? sender.outFrames() : null;
+      const fpsDoEnvio = totais.envioFps;
+      const repetidas = totais.repetidas;
+      const totalFrames = totais.totalFrames;
       const percentualRepetidas =
         repetidas !== null && totalFrames !== null && totalFrames > 0
           ? (repetidas / totalFrames) * 100
@@ -2038,20 +2165,41 @@ export function useStreamEngine({
               ? `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
               : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
       ];
-      const codigo = codigoFfmpeg === null ? 'sem codigo' : `codigo ${codigoFfmpeg}`;
+      if (totais.total > 1) {
+        const reconexoes = totais.total - 1;
+        const detalhes = [`${reconexoes} ${reconexoes === 1 ? 'reconexao' : 'reconexoes'}`];
+        if (totais.falhas > 0) {
+          detalhes.push(`${totais.falhas} ${totais.falhas === 1 ? 'falha' : 'falhas'}`);
+        }
+        partes.push(`ligacoes ${totais.total} (${detalhes.join(', ')})`);
+      }
+      const codigoFinal =
+        totais.total > 0
+          ? totais.codigoFinal
+          : sender?.exitCode
+            ? sender.exitCode()
+            : null;
+      const mp4Atual = sender?.recordFile ? sender.recordFile() : '';
+      const mp4Files =
+        totais.mp4Files.length > 0 ? totais.mp4Files : mp4Atual ? [mp4Atual] : [];
+      const codigo = codigoFinal === null ? 'sem codigo' : `codigo ${codigoFinal}`;
       onLog(
         `[LIVE] Resumo: ${partes.join(', ')}. FFmpeg: ${codigo}.${
-          mp4File ? ` MP4: ${mp4File}` : ''
+          mp4Files.length > 0 ? ` MP4: ${mp4Files.join(', ')}` : ''
         }`,
         'info',
       );
       // No rodape fica so o nome do ficheiro; o caminho completo esta na consola.
-      const nomeMp4 = mp4File.split(/[\\/]/).pop() || '';
+      const nomesMp4 = mp4Files
+        .map((ficheiro) => ficheiro.split(/[\\/]/).pop() || '')
+        .filter(Boolean);
+      const nomeMp4 = nomesMp4.length > 1 ? `${nomesMp4.length} ficheiros` : nomesMp4[0] || '';
       onFooter(
         `Resumo: ${partes.join(' | ')} | FFmpeg: ${codigo}${nomeMp4 ? ` | MP4: ${nomeMp4}` : ''}`,
       );
     }
 
+    liveConnectionsRef.current = [];
     recordedChunksRef.current = [];
     setRunState('stopped');
     setElapsedSeconds(0);
@@ -2111,12 +2259,45 @@ export function useStreamEngine({
     if (previewActiveRef.current) stopPreview(false);
 
     setSelftestRunning(true);
-    onFooter('Teste em curso: ambiente, codificador e 10 s de gravação...');
-    onLog(`[TESTE] A verificar ambiente e a testar gravação de ${SELFTEST_SECONDS} s.`, 'info');
+    onFooter('Teste em curso: FFmpeg, codificador e 10 s de gravação...');
+    onLog(`[TESTE] A testar o FFmpeg e a gravar ${SELFTEST_SECONDS} s.`, 'info');
 
     try {
       const cfg = getConfig();
       const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+      // Testa o caminho real do FFmpeg antes dos 10 s de gravacao. Sem isto,
+      // o botao dizia "Tudo pronto" mesmo com o codificador sem arrancar.
+      const checkResp = await fetch('/api/live/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resolution: cfg.resolution, encoder: cfg.encoder }),
+      });
+      const checkData = (await checkResp.json().catch(() => null)) as {
+        ok?: boolean;
+        encoder?: string;
+        fallback?: boolean;
+        testMs?: number;
+        error?: string;
+      } | null;
+      if (!checkResp.ok || !checkData?.ok || !checkData.encoder) {
+        throw new Error(
+          checkData?.error || `o teste do FFmpeg falhou (HTTP ${checkResp.status}).`,
+        );
+      }
+      const encoderUsado = checkData.encoder;
+      if (checkData.fallback) {
+        onLog(
+          `[TESTE] O codificador '${cfg.encoder}' falhou no teste real. A usar CPU (libx264).`,
+          'warning',
+        );
+      } else {
+        onLog(
+          `[TESTE] FFmpeg OK: ${checkData.encoder}${
+            typeof checkData.testMs === 'number' ? ` em ${checkData.testMs} ms` : ''
+          } (${cfg.resolution}).`,
+          'info',
+        );
+      }
       startCompositorLoop(profile.fps);
       const canvas = getCompositorCanvas(profile.width, profile.height);
       const stream = canvas.captureStream(profile.fps);
@@ -2142,7 +2323,7 @@ export function useStreamEngine({
         onFooter(`⚠ ${msg}`);
       } else {
         const mb = (totalBytes / 1_048_576).toFixed(1);
-        const msg = `Tudo pronto: ambiente, '${cfg.encoder}' e 10 s de gravação (${mb} MB).`;
+        const msg = `Tudo pronto: ambiente, '${encoderUsado}' e 10 s de gravação (${mb} MB).`;
         onLog(`[TESTE] ${msg}`, 'info');
         onFooter(msg);
       }
