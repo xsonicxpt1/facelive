@@ -10,7 +10,6 @@ const {
 } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
-const https = require('node:https');
 const fs = require('node:fs');
 
 // ---- Log em ficheiro ----
@@ -117,7 +116,7 @@ process.env.ELECTRON = '1';
 process.env.NODE_ENV = 'production';
 
 const PORT = Number(process.env.PORT || 3210);
-const APP_URL = `https://127.0.0.1:${PORT}`;
+const APP_URL = `http://127.0.0.1:${PORT}`;
 process.env.PORT = String(PORT);
 
 // Fonte escolhida no painel. O handler do getDisplayMedia usa esta fonte.
@@ -127,7 +126,7 @@ function waitForServer(timeoutMs = 15000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const check = () => {
-      const req = https.get(`${APP_URL}/api/health`, { rejectUnauthorized: false }, (res) => {
+      const req = http.get(`${APP_URL}/api/health`, (res) => {
         res.resume();
         if (res.statusCode && res.statusCode < 500) {
           resolve();
@@ -504,18 +503,6 @@ function iniciarAtualizacoes(window) {
 
 async function start() {
   await app.whenReady();
-
-  // O servidor local e HTTPS com certificado auto-assinado. O Chromium so
-  // aceita streaming de corpo de pedido sobre HTTP/2, por isso confia-se o
-  // certificado de 127.0.0.1 para a app falar com o proprio servidor.
-  app.on('certificate-error', (event, url, _error, _certificate, callback) => {
-    if (url.startsWith('https://127.0.0.1')) {
-      event.preventDefault();
-      callback(true);
-    } else {
-      callback(false);
-    }
-  });
 
   registerCaptureIpc();
   registerSecretsIpc();

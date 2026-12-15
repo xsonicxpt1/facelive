@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
-import http2 from 'node:http2';
 dotenv.config();
 
 const execFileAsync = promisify(execFile);
@@ -22,53 +21,7 @@ const HOST = process.env.ELECTRON === '1' ? '127.0.0.1' : '0.0.0.0';
 // Certificado auto-assinado para o localhost, usado so na app Electron. O
 // Chrome so aceita pedidos com corpo em streaming (ReadableStream) sobre
 // HTTP/2; o servidor local passa por isso a HTTPS em 127.0.0.1.
-const LOCALHOST_CERT = `-----BEGIN CERTIFICATE-----
-MIIDJTCCAg2gAwIBAgIUdpcHiWsgkFHmpSjBOaCMucBFy5kwDQYJKoZIhvcNAQEL
-BQAwFDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTI2MTIxNDIzNTIyNVoXDTM2MTIx
-MTIzNTIyNVowFDESMBAGA1UEAwwJMTI3LjAuMC4xMIIBIjANBgkqhkiG9w0BAQEF
-AAOCAQ8AMIIBCgKCAQEAm9TfwblS59iGJXlGYPaShu3/gIW6U3Qu8V0ACtxyr0X+
-eNn1KgfcL/O+Pn860eSeqgooIibUjrwt3jvre37/zIXFMJORkeTrtYDaII2ij/1Y
-xD3uJxe8cOT503YBudzIVt0QmGBZvxjoKKkk3EB81YnpjX3Y1KqKWw0KUCpjy2UY
-7csWZv24dLFWzghgyaiSkTQh3VUJC1S1zysrleaQmQRBJSs6fWYIQoMSIB2gd1hO
-ua2h8u1XdY5yFalt0KciZA0ysnMRBaEdHnbiKnEi4RoZP3GHvaHOD26f+Vi1rgR5
-MtHW54GNMGOsoSKa7SYUg7UKz5HdKKKTrdYCvUkWdQIDAQABo28wbTAdBgNVHQ4E
-FgQUOgazjFeOWrXqejRWWLB7p2Ud1n4wHwYDVR0jBBgwFoAUOgazjFeOWrXqejRW
-WLB7p2Ud1n4wDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREEEzARhwR/AAABgglsb2Nh
-bGhvc3QwDQYJKoZIhvcNAQELBQADggEBACoVxsjLUwra+vQNENbPe0Fz23JpLJQB
-QC17AndVjAZEM0J/4xZoEz/O9vKI2gsVXx0TcBD+JuO9sCCquPVnKoHh7GzxwEVp
-TMwSFjNGsGxxmuMKZYTD3KFkoLzz8lKIjmRkG2Pl7PBnFg6PWW/PikufsnMTpJOT
-rolTote3RbZD4Q/YcCNwGs2BKpwF2WHnancNhk8Vxne84L3PhMDIw10k+26M4jtG
-wbFh8HYi0w6P0hqv1nk/hIr1gNFCa/Nfc1wUplwfWdHczzWsAAraFD8XzbQV4oa+
-b7w53jde1VDs1mKZOeopXSS3QE0RkyrQr4T8iLhKZ0/LPtfRP1e6Qww=
------END CERTIFICATE-----`;
-const LOCALHOST_KEY = `-----BEGIN PRIVATE KEY-----
-MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCb1N/BuVLn2IYl
-eUZg9pKG7f+AhbpTdC7xXQAK3HKvRf542fUqB9wv874+fzrR5J6qCigiJtSOvC3e
-O+t7fv/MhcUwk5GR5Ou1gNogjaKP/VjEPe4nF7xw5PnTdgG53MhW3RCYYFm/GOgo
-qSTcQHzViemNfdjUqopbDQpQKmPLZRjtyxZm/bh0sVbOCGDJqJKRNCHdVQkLVLXP
-KyuV5pCZBEElKzp9ZghCgxIgHaB3WE65raHy7Vd1jnIVqW3QpyJkDTKycxEFoR0e
-duIqcSLhGhk/cYe9oc4Pbp/5WLWuBHky0dbngY0wY6yhIprtJhSDtQrPkd0oopOt
-1gK9SRZ1AgMBAAECgf9Msnlu38fuVKOxzf7VuoZj4r/egfMzH/v6z8s1jUrk+Y5F
-7QC9ryCweUcpe3V32Q4+osEeDf6QQg5RUyyTm+5Ku4xSXE9Jf2KD8udpHkzkkc0e
-yVxt4UDeT9SmP26aDBCOsD96v/FsHNYnLRj3TsYiU76f5VDTWxy9s61fx31Wnab7
-dSzc5gK/rifM+PxgcQDd7MGQaI7ADNh0aBGckBrkBRPzenTFmB1jxwJHzmAi/MTV
-7X++2Ijnaa0cbT1jeQhMC3OK0wYhtRMYkj1GzuRHY0n3EFdt3A/pACqSfEWiPNCH
-QP4KdhBu2oxcEAA3pWVVNGMH+mKZTXTV+lwbxCkCgYEAzL6nhfZk3p9yI5lEWxxU
-xo2NWuQ5pB+Xqr4RBpHSQz0OQXmeWg6R5wXewyn5y2zcMEC0s7O5RFeTlgRSHVVk
-TFQhKSbfxcjGlT5hXBporMQTHDGRaFypMW39W7q0wI3yu5kuzVk3MgFWMD1Rtw95
-/jVAmqNauYezLTh69XPL1osCgYEAwteM5R8tbNXf5w3m/t9AvSpmhv7eMc4PImwE
-w3SS2KDJXTCD7B103jjMIiU+8ZoAX9kUsfVcI+EiUNg+OHnQM/16xU4QHJjUBDYj
-EIfPOwQUDp9xyQs6qUnzJJrG0E/LwBuHkRV+99fauvDMGB9nyyy6Fkv7X2iuRatU
-jySpZv8CgYEAsdCewyxjHCkTwrD4ebxYL/x9mEN/f/dkDAh31uHL31NmTxzllsby
-ldY2Sf7pj29ip5F6nlrm+uCoL3BfNFSV/+hMyGWXkDk3piQAADJ7WBgNlL3D0AQx
-eNlSYVj8ZAKjnaOCzxq9YfNhPBH1JuwNAeaTzfky8NBWn15fA07m59MCgYEAmjNz
-e6XYEomVoUw8Y7wWhV94MyCkgzA8hBaPEo1A5pchplIOJiEN7A1xaRinHxitcS3h
-lhHEMVUtDmSFobauU2cp8dsdHzTInuiliaCiHmfU49nGeMEdVPuEpZSlAhoU+94N
-xYIIsWew4UBPlkvMnlywjZLmx5SWT+cPjhYKx8sCgYBtkYvtkuiLta1bn6Ba45/j
-kOsH9OAVWCpdn2m/7sYHGQuylDhBSWfasFKBAlqKWaK+EDFWpWp1ga6nUxCZXHd+
-jP8P4ViI+/BO9pRjZR3uZ/32CJtjMegD1aOTy6dwHXzCGT0It5z4oLdW1njdPJct
-sN+nvrIgjqAzx/sUNlCp+A==
------END PRIVATE KEY-----`;
+
 
 const RESOLUTIONS: Record<
   string,
@@ -515,7 +468,7 @@ async function createAppServer(): Promise<void> {
   // Envio real para o Facebook: o painel envia WebM por este pedido e o FFmpeg
   // publica em RTMPS. A resposta e NDJSON (starting, log, end) para o painel
   // mostrar o estado e os erros sem esperar pelo fim da live.
-  app.post('/api/live/stream', async (req: Request, res: Response) => {
+  app.post('/api/live/start', async (req: Request, res: Response) => {
     // Regista a chegada do pedido antes de qualquer validacao. Assim o painel
     // sabe se a falha foi no browser ou no servidor.
     const diagnostico = startStreamAttempt(String(req.query.key || '').trim().length);
@@ -655,7 +608,8 @@ async function createAppServer(): Promise<void> {
       }
     });
 
-    req.pipe(ff.stdin);
+    // O corpo do pedido nao traz mais os blocos: eles chegam por /api/live/chunk.
+    // Aqui so se mantem a resposta aberta para os logs (NDJSON).
 
     // Se o painel perder a ligacao, fecha o FFmpeg depressa para a primeira
     // tentativa de reconexao (2 s) nao encontrar a live antiga ativa.
@@ -680,6 +634,24 @@ async function createAppServer(): Promise<void> {
         }, 1500);
       }
     });
+  });
+
+  // Recebe os blocos do gravador em pedidos HTTP/1.1 separados. O corpo de cada
+  // pedido e um bloco binario; o FFmpeg recebe-o pelo stdin da live ativa.
+  app.post('/api/live/chunk', express.raw({ type: '*/*', limit: '5mb' }), (req: Request, res: Response) => {
+    if (!activeLive || activeLive.stdin.destroyed) {
+      res.status(409).json({ ok: false, error: 'Sem transmissao ativa.' });
+      return;
+    }
+    const chunk = req.body;
+    if (Buffer.isBuffer(chunk) && chunk.length > 0) {
+      try {
+        activeLive.stdin.write(chunk);
+      } catch {
+        // O FFmpeg pode ter fechado o stdin entretanto.
+      }
+    }
+    res.status(204).end();
   });
 
   app.use(express.json({ limit: '1mb' }));
@@ -1187,32 +1159,12 @@ async function createAppServer(): Promise<void> {
     app.use(vite.middlewares);
   }
 
-  const usarHttps = process.env.ELECTRON === '1';
-  let server: any;
-  if (usarHttps) {
-    server = http2.createSecureServer(
-      {
-        key: LOCALHOST_KEY,
-        cert: LOCALHOST_CERT,
-        allowHTTP1: true,
-      },
-      app as any,
-    );
-    server.listen(PORT, HOST, () => {
-      console.log(`FB Live Streamer server listening on https://${HOST}:${PORT}`);
-    });
-  } else {
-    server = app.listen(PORT, HOST, () => {
-      console.log(`FB Live Streamer server listening on http://${HOST}:${PORT}`);
-    });
-  }
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`FB Live Streamer server listening on http://${HOST}:${PORT}`);
+  });
   // A live fica horas no mesmo pedido HTTP. Sem isto, o Node fecha o pedido aos 5 min.
-  if (server && 'requestTimeout' in server) {
-    server.requestTimeout = 0;
-  }
-  if (server && 'headersTimeout' in server) {
-    server.headersTimeout = 60_000;
-  }
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
 }
 
 export { createAppServer };

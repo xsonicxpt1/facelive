@@ -160,15 +160,13 @@ function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
 ): LiveSenderHandle {
-  // Corpo do pedido. `sink` so aponta para ele enquanto o pedido corre.
-  let sink: { controller: ReadableStreamDefaultController<Uint8Array> | null } | null = null;
   let closed = false;
   let stopping = false;
   let started = false;
+  let startedFlag = false;
 
-  // Primeiros blocos do gravador, guardados ate o corpo existir. Assim o
-  // pedido nao abre vazio a espera de dados.
-  const pending: Uint8Array[] = [];
+  // Primeiros blocos do gravador, guardados ate o pedido de start abrir.
+  const pendingChunks: Uint8Array[] = [];
 
   // Ficheiro MP4 da live, no PC. O servidor diz onde ficou.
   let recordFile = '';
@@ -195,22 +193,30 @@ function openLiveSender(
     resolution: cfg.resolution,
     encoder: cfg.encoder,
   });
-  const streamUrl = `/api/live/stream?${query.toString()}`;
+  const startUrl = `/api/live/start?${query.toString()}`;
 
-  // A conversao Blob -> ArrayBuffer e assincrona. A fila entrega os blocos ao
-  // corpo pela ordem do MediaRecorder, assim que o corpo existir.
-  const writer = createOrderedBlobWriter((chunk) => {
+  // A conversao Blob -> ArrayBuffer e assincrona. A fila envia os blocos ao
+  // servidor por pedidos separados, preservando a ordem.
+  const sendChunk = async (chunk: Uint8Array) => {
     if (closed) return;
-    const controller = sink?.controller;
-    if (!controller) {
-      pending.push(chunk);
+    try {
+      await fetch('/api/live/chunk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: chunk as BodyInit,
+      });
+    } catch {
+      // O pedido pode falhar se a live ja tiver fechado.
+    }
+  };
+
+  const writer = createOrderedBlobWriter(async (chunk) => {
+    if (closed) return;
+    if (!startedFlag) {
+      pendingChunks.push(chunk);
       return;
     }
-    try {
-      controller.enqueue(chunk);
-    } catch {
-      // O pedido ja fechou.
-    }
+    await sendChunk(chunk);
   });
 
   const push = (blob: Blob) => {
@@ -226,11 +232,6 @@ function openLiveSender(
     // Deixa entrar no corpo todos os blocos que ja foram entregues.
     await writer.wait();
     closed = true;
-    try {
-      sink?.controller?.close();
-    } catch {
-      // ignore
-    }
     if (!started) {
       // Quem espera por `started` nao pode ficar preso depois de um Parar.
       resolveEnded();
@@ -250,11 +251,6 @@ function openLiveSender(
   // Falha antes do arranque: fecha o envio e avisa quem espera por `started`.
   const fail = (message: string) => {
     closed = true;
-    try {
-      sink?.controller?.close();
-    } catch {
-      // ignore
-    }
     abort.abort();
     resolveEnded();
     rejectStarted(new Error(message));
@@ -285,53 +281,24 @@ function openLiveSender(
     }
     await prepare.json().catch(() => null);
 
-    // Um pedido so. Se o servidor recusar (sem FFmpeg, live ativa, chave
-    // invalida), a resposta pode demorar; o limite de 25 s evita prender o
-    // painel. O corpo ja leva a fila dos primeiros blocos.
+    // Um pedido so. O servidor cria o FFmpeg e mantem a resposta aberta para
+    // os logs (NDJSON). Os blocos do gravador vao por pedidos separados.
     let response: Response | null = null;
     let motivo = '';
-
-    const bodySink: { controller: ReadableStreamDefaultController<Uint8Array> | null } = {
-      controller: null,
-    };
     const bodyAbort = new AbortController();
-    const bodyStream = new ReadableStream<Uint8Array>({
-      start(c) {
-        bodySink.controller = c;
-      },
-      cancel() {
-        // O pedido foi cortado do outro lado.
-        bodySink.controller = null;
-        if (sink === bodySink) sink = null;
-      },
-    });
-    // Entrega o que o gravador ja produziu antes de o corpo existir.
-    for (const chunk of pending) {
-      try {
-        bodySink.controller?.enqueue(chunk);
-      } catch {
-        break;
-      }
-    }
-    pending.length = 0;
-    sink = bodySink;
     // Hora do pedido. Comparada com a hora do servidor para explicar a falha.
     const pedidoEm = Date.now();
     const bodyTimer = window.setTimeout(() => bodyAbort.abort(), 25000);
 
     try {
-      response = await fetch(streamUrl, {
+      response = await fetch(startUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bodyStream,
-        duplex: 'half',
         signal: bodyAbort.signal,
-      } as RequestInit);
+      });
       window.clearTimeout(bodyTimer);
       abort = bodyAbort;
     } catch (err) {
       window.clearTimeout(bodyTimer);
-      sink = null;
       motivo = bodyAbort.signal.aborted
         ? 'o servidor local nao respondeu em 25 s'
         : err instanceof Error
@@ -497,6 +464,12 @@ function openLiveSender(
             }
             callbacks.onStarted(encoder);
             started = true;
+            startedFlag = true;
+            // Envia os blocos que chegaram antes do servidor abrir.
+            const pendentes = pendingChunks.splice(0);
+            for (const chunk of pendentes) {
+              void sendChunk(chunk);
+            }
             resolveStarted();
           } else if (event.type === 'log' && event.message) {
             callbacks.onLog(

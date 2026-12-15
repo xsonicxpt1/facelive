@@ -2,7 +2,7 @@
 // para ArrayBuffer é assíncrona e pode terminar fora de ordem; a fila evita
 // que um bloco passe à frente do anterior.
 export function createOrderedBlobWriter(
-  write: (chunk: Uint8Array) => void,
+  write: (chunk: Uint8Array) => void | Promise<void>,
 ): {
   push: (blob: Blob) => void;
   wait: () => Promise<void>;
@@ -11,7 +11,7 @@ export function createOrderedBlobWriter(
 
   const push = (blob: Blob) => {
     if (!blob || blob.size === 0) return;
-    chain = chain
+          chain = chain
       .then(async () => {
         let data: ArrayBuffer;
         try {
@@ -19,7 +19,7 @@ export function createOrderedBlobWriter(
         } catch {
           return;
         }
-        write(new Uint8Array(data));
+        await write(new Uint8Array(data));
       })
       .catch(() => {
         // Um bloco inválido não trava os seguintes.
