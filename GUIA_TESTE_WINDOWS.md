@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.22 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.23 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.22** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.23** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -186,7 +186,7 @@ O MP4 fica completo quando a live termina bem. Se a app for fechada à força, o
 - **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
 
-Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264).
+Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264). Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e, se o hardware falhou, a ligação seguinte usa CPU (libx264). A ligação falhada conta no resumo.
 
 Cada ligação ao Facebook grava o seu MP4. Se houver reconexão, ficam vários ficheiros e o resumo mostra todos.
 
@@ -329,8 +329,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.22. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.22).`
+- `[UPDATE] Versao nova disponivel: 1.2.23. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.23).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -338,8 +338,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.22. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.22 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.23. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.23 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 

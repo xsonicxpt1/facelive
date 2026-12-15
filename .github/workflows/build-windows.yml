@@ -165,6 +165,7 @@ jobs:
           - Em falha, a consola mostra o estado real do servidor local em /api/health.
           - Diagnostico do arranque: a consola diz se o servidor recebeu o pedido e quando o FFmpeg arrancou.
           - FFmpeg mais resistente: teste real do codificador antes da live (tamanho, fps, bitrate, AAC e FLV), passagem automatica para CPU se o hardware falhar e resumo com todas as ligacoes e reconexoes.
+          - Arranque inicial do FFmpeg corrigido: se o FFmpeg falhar logo no inicio da live, a app tenta reconectar e passa para CPU se o hardware falhou. A ligacao falhada conta no resumo.
           - Resumo no fim da live: duracao, fps da captura, fps real do envio, bitrate medio, quedas, imagens repetidas pelo FFmpeg com percentagem e aviso acima de 1%, ligacoes e reconexoes, codigo do FFmpeg e ficheiros MP4.
           - Cena de espera com contagem decrescente enquanto a captura do ecra nao comeca.
           - Aviso de qualidade: se o bitrate e os fps ficam baixos 20 s, a consola sugere uma resolucao mais leve.

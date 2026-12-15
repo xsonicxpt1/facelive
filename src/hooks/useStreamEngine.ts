@@ -733,6 +733,10 @@ export function useStreamEngine({
   const recorderMimeRef = useRef('');
   const liveGenerationRef = useRef(0);
   const reconnectingRef = useRef(false);
+  // A live ainda esta a arrancar (antes de o estado passar a 'live').
+  const liveStartingRef = useRef(false);
+  // Erro de queda que chegou durante o arranque, para tratar depois.
+  const pendingDropRef = useRef<{ error: string | null } | null>(null);
   const reconnectAbortRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectCancelRef = useRef<(() => void) | null>(null);
@@ -1690,7 +1694,15 @@ export function useStreamEngine({
   // reconectar 3 vezes, com esperas de 2, 5 e 10 segundos.
   const handleLiveDrop = useCallback(
     async (error: string | null) => {
-      if (stoppingRef.current || reconnectingRef.current || runStateRef.current !== 'live') return;
+      if (stoppingRef.current || reconnectingRef.current) return;
+      if (runStateRef.current !== 'live') {
+        // Falha logo no arranque inicial: a live ainda nao esta como 'live'.
+        // Guarda o erro para a reconexao comecar assim que o arranque acabar.
+        if (liveStartingRef.current) {
+          pendingDropRef.current = { error };
+        }
+        return;
+      }
       reconnectingRef.current = true;
       reconnectAbortRef.current = false;
 
@@ -1953,6 +1965,8 @@ export function useStreamEngine({
         );
 
         if (!fileMode) {
+          liveStartingRef.current = true;
+          pendingDropRef.current = null;
           const generation = ++liveGenerationRef.current;
           const handle = openLiveSender(cfg, {
             onLog,
@@ -1971,6 +1985,8 @@ export function useStreamEngine({
             await handle.started;
             liveConnectionsRef.current.push(handle);
           } catch (err) {
+            liveStartingRef.current = false;
+            pendingDropRef.current = null;
             if (stoppingRef.current) return false;
             const msg = err instanceof Error ? err.message : String(err);
             liveSenderRef.current = null;
@@ -2005,6 +2021,7 @@ export function useStreamEngine({
           onLog("[REC] Use 'Parar' para descarregar o ficheiro.", 'info');
           onFooter('A gravar para ficheiro.');
         } else {
+          runStateRef.current = 'live';
           setRunState('live');
           onLog(
             '[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.',
@@ -2014,8 +2031,17 @@ export function useStreamEngine({
         }
 
         setBusy(false);
+        // Se a ligacao caiu durante o arranque, a reconexao comeca agora.
+        liveStartingRef.current = false;
+        const pendingDrop = pendingDropRef.current;
+        pendingDropRef.current = null;
+        if (pendingDrop) {
+          handleLiveDropRef.current(pendingDrop.error);
+        }
         return true;
       } catch (err) {
+        liveStartingRef.current = false;
+        pendingDropRef.current = null;
         const msg = err instanceof Error ? err.message : String(err);
         const failedSender = liveSenderRef.current;
         liveSenderRef.current = null;
