@@ -312,6 +312,10 @@ ipcMain.handle('fblive:set-active', (_event, ativa) => {
 });
 
 // Token do GitHub para ler a release privada. Vazio volta ao feed publico.
+function tokenDeAtualizacao() {
+  return (process.env.FB_UPDATE_TOKEN || readSecretsData().update_token || '').trim();
+}
+
 function aplicarTokenAtualizacao(token) {
   if (!autoUpdaterRef) return false;
   const feed = { provider: 'github', owner: 'xsonicxpt1', repo: 'facelive' };
@@ -364,6 +368,13 @@ function verificarAtualizacoesAgora() {
   if (!autoUpdater) {
     return Promise.resolve({ status: 'error', message: 'O modulo de atualizacao nao arrancou.' });
   }
+  if (!tokenDeAtualizacao()) {
+    return Promise.resolve({
+      status: 'error',
+      message:
+        'Falta o token do GitHub. Guarde um token com acesso ao repositorio facelive em Consola/Logs.',
+    });
+  }
   return new Promise((resolve) => {
     let acabou = false;
     let tempo = null;
@@ -413,7 +424,7 @@ function iniciarAtualizacoes(window) {
 
   // O repositorio e privado: sem token o GitHub responde 404. O token vem da
   // variavel FB_UPDATE_TOKEN, se existir, ou do que estiver guardado na app.
-  const token = (process.env.FB_UPDATE_TOKEN || readSecretsData().update_token || '').trim();
+  const token = tokenDeAtualizacao();
   aplicarTokenAtualizacao(token);
 
   const avisar = (titulo, mensagem) => {
@@ -488,11 +499,29 @@ function iniciarAtualizacoes(window) {
   });
 
   autoUpdater.on('error', (err) => {
+    const detalhe = String((err && err.message) || 'falha desconhecida');
     // Sem release legivel e sem token, o GitHub responde 404. Nao incomoda quem usa.
-    registarSePedidoPeloPainel('[UPDATE] Falha ao verificar:', err && err.message);
+    if (detalhe.includes('404') && tokenDeAtualizacao()) {
+      registarSePedidoPeloPainel(
+        '[UPDATE] Falha ao verificar: token do GitHub recusado (404). Confirme o acesso ao repositorio facelive.',
+      );
+      return;
+    }
+    registarSePedidoPeloPainel('[UPDATE] Falha ao verificar:', detalhe);
   });
 
+  let avisoSemToken = false;
   const verificar = () => {
+    if (!tokenDeAtualizacao()) {
+      // Sem token o pedido ao repositorio privado so dava 404. Avisa uma vez.
+      if (!avisoSemToken) {
+        avisoSemToken = true;
+        console.log(
+          '[UPDATE] Sem token do GitHub: a verificacao automatica fica parada. Guarde o token em Consola/Logs.',
+        );
+      }
+      return;
+    }
     autoUpdater.checkForUpdates().catch((err) => {
       console.log('[UPDATE] Falha ao verificar:', err && err.message);
     });
