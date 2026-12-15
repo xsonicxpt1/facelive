@@ -164,9 +164,14 @@ function openLiveSender(
   let stopping = false;
   let started = false;
   let startedFlag = false;
+  let cancelled = false;
 
-  // Primeiros blocos do gravador, guardados ate o pedido de start abrir.
-  const pendingChunks: Uint8Array[] = [];
+  // Fecha quando o servidor abre. Ate la, a fila espera: todos os blocos
+  // passam por ela pela ordem do MediaRecorder, incluindo os primeiros.
+  let resolveStartGate: () => void = () => {};
+  const startGate = new Promise<void>((resolve) => {
+    resolveStartGate = resolve;
+  });
 
   // Ficheiro MP4 da live, no PC. O servidor diz onde ficou.
   let recordFile = '';
@@ -211,11 +216,8 @@ function openLiveSender(
   };
 
   const writer = createOrderedBlobWriter(async (chunk) => {
-    if (closed) return;
-    if (!startedFlag) {
-      pendingChunks.push(chunk);
-      return;
-    }
+    await startGate;
+    if (closed || cancelled) return;
     await sendChunk(chunk);
   });
 
@@ -229,7 +231,12 @@ function openLiveSender(
   const stop = async () => {
     if (stopping) return;
     stopping = true;
-    // Deixa entrar no corpo todos os blocos que ja foram entregues.
+    if (!startedFlag) {
+      // O servidor nunca abriu: nao ha para onde enviar. Liberta a fila.
+      cancelled = true;
+      resolveStartGate();
+    }
+    // Deixa sair todos os blocos que ja foram entregues, pela ordem certa.
     await writer.wait();
     closed = true;
     if (!started) {
@@ -251,6 +258,8 @@ function openLiveSender(
   // Falha antes do arranque: fecha o envio e avisa quem espera por `started`.
   const fail = (message: string) => {
     closed = true;
+    cancelled = true;
+    resolveStartGate();
     abort.abort();
     resolveEnded();
     rejectStarted(new Error(message));
@@ -465,11 +474,8 @@ function openLiveSender(
             callbacks.onStarted(encoder);
             started = true;
             startedFlag = true;
-            // Envia os blocos que chegaram antes do servidor abrir.
-            const pendentes = pendingChunks.splice(0);
-            for (const chunk of pendentes) {
-              void sendChunk(chunk);
-            }
+            // A fila sequencial arranca agora, com os primeiros blocos.
+            resolveStartGate();
             resolveStarted();
           } else if (event.type === 'log' && event.message) {
             callbacks.onLog(

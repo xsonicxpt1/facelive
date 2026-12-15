@@ -1,7 +1,7 @@
 import type { OverlayPresetId } from '../utils/overlayPresets';
 
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.2.15';
+export const APP_VERSION = '1.2.16';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
