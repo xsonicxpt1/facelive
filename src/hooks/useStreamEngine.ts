@@ -746,6 +746,10 @@ export function useStreamEngine({
   const startedAtRef = useRef<number>(0);
   const framesDrawnRef = useRef<number>(0);
   const statsWindowStartRef = useRef<number>(0);
+  // Cache das linhas do banner de alerta, para nao medir texto em cada frame.
+  const alertLinesCacheRef = useRef<{ text: string; font: number; maxW: number; lines: string[] } | null>(
+    null,
+  );
   const recordedBytesWindowRef = useRef<number>(0);
   // Somas da sessao para o resumo do fim: frames, bytes, quedas e segundos.
   const sessionSumRef = useRef({ frames: 0, bytes: 0, lost: 0, seconds: 0 });
@@ -1225,19 +1229,26 @@ export function useStreamEngine({
       ctx.save();
       ctx.font = `bold ${profile.font}px Arial, system-ui, sans-serif`;
       const maxTextWidth = profile.width - 140;
-      const words = alertText.split(' ');
-      const lines: string[] = [];
-      let current = '';
-      for (const word of words) {
-        const test = current ? `${current} ${word}` : word;
-        if (ctx.measureText(test).width <= maxTextWidth || !current) {
-          current = test;
-        } else {
-          lines.push(current);
-          current = word;
+      const cache = alertLinesCacheRef.current;
+      let lines: string[];
+      if (cache && cache.text === alertText && cache.font === profile.font && cache.maxW === maxTextWidth) {
+        lines = cache.lines;
+      } else {
+        const words = alertText.split(' ');
+        lines = [];
+        let current = '';
+        for (const word of words) {
+          const test = current ? `${current} ${word}` : word;
+          if (ctx.measureText(test).width <= maxTextWidth || !current) {
+            current = test;
+          } else {
+            lines.push(current);
+            current = word;
+          }
         }
+        if (current) lines.push(current);
+        alertLinesCacheRef.current = { text: alertText, font: profile.font, maxW: maxTextWidth, lines };
       }
-      if (current) lines.push(current);
       const visibleLines = lines.slice(0, 2);
 
       const maxLineW = Math.max(...visibleLines.map((l) => ctx.measureText(l).width));
@@ -1266,8 +1277,10 @@ export function useStreamEngine({
       ctx.restore();
     }
 
-    // 5. Mirror to Preview Canvas if visible
-    if (previewCanvasRef.current) {
+    // 5. Mirror to Preview Canvas so o painel ve a cena. So quando a
+    // pre-visualizacao esta aberta: evita desenhar 60 vezes por segundo num
+    // canvas escondido.
+    if (previewActiveRef.current && previewCanvasRef.current) {
       const pCanvas = previewCanvasRef.current;
       const pCtx = pCanvas.getContext('2d');
       if (pCtx) {
@@ -1466,7 +1479,13 @@ export function useStreamEngine({
       try {
         const profile = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
         const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: { frameRate: profile.fps },
+          video: {
+            frameRate: profile.fps,
+            // Limita a captura a uma resolucao perto da saida. Evita capturar
+            // um ecra 4K quando a live e 720p/1080p, o que pesa no CPU.
+            width: { ideal: profile.width },
+            height: { ideal: profile.height },
+          },
           audio,
         });
 

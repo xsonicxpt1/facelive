@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.23 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.24 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.23** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.24** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -312,8 +312,8 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 
 Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg, código de saída do FFmpeg e o ficheiro MP4. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0. MP4: C:\Users\...\Videos\FB Live 2026-12-14 03-05-12.mp4`
-- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0. MP4: C:\Users\...\FB Live ... 03-05-12.mp4, C:\Users\...\FB Live ... 03-18-40.mp4`
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0. MP4: C:\Users\...\Videos\FB Live 2026-12-15 03-06-30.mp4`
+- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0. MP4: C:\Users\...\FB Live ... 03-06-30.mp4, C:\Users\...\FB Live ... 03-22-10.mp4`
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
 - No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo. Com vários MP4, mostra `MP4: 2 ficheiros`.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
@@ -329,8 +329,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.23. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.23).`
+- `[UPDATE] Versao nova disponivel: 1.2.24. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.24).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -338,8 +338,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.23. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.23 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.24. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.24 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
