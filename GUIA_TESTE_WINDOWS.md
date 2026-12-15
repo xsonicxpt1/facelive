@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.24 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.26 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.24** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.26** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -333,8 +333,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.24. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.24).`
+- `[UPDATE] Versao nova disponivel: 1.2.26. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.26).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -342,8 +342,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.24. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.24 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.26. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.26 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 
