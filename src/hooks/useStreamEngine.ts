@@ -2016,6 +2016,11 @@ export function useStreamEngine({
       const kbpsMedio = soma.seconds > 0 ? (soma.bytes * 8) / 1000 / soma.seconds : 0;
       const fpsDoEnvio = sender?.sendFps ? sender.sendFps() : null;
       const repetidas = sender?.dupFrames ? sender.dupFrames() : null;
+      const totalFrames = sender?.outFrames ? sender.outFrames() : null;
+      const percentualRepetidas =
+        repetidas !== null && totalFrames !== null && totalFrames > 0
+          ? (repetidas / totalFrames) * 100
+          : null;
       const partes = [
         formatarDuracao(segundos),
         `captura ${fpsMedio.toFixed(1)} fps`,
@@ -2024,7 +2029,9 @@ export function useStreamEngine({
         `${soma.lost} quedas de imagem`,
         repetidas === null
           ? 'FFmpeg sem contagem de imagens repetidas'
-          : `FFmpeg repetiu ${repetidas} imagens`,
+          : percentualRepetidas === null
+            ? `FFmpeg repetiu ${repetidas} imagens`
+            : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
       ];
       const codigo = codigoFfmpeg === null ? 'sem codigo' : `codigo ${codigoFfmpeg}`;
       onLog(
