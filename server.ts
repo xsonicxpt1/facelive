@@ -78,6 +78,12 @@ interface ResolvedEncoder {
 // seguintes usam CPU sem esperar por outro teste.
 const encoderProbeCache = new Map<string, EncoderTestResult>();
 const encoderRuntimeFailures = new Set<string>();
+// Descodificacao por hardware do H.264 que vem do painel (Windows). O teste
+// fica em cache e, se o d3d11va falhar a meio de uma live, as ligacoes
+// seguintes usam software.
+const HW_DECODE = 'd3d11va';
+let hwDecodeProbeCache: EncoderTestResult | null = null;
+let hwDecodeRuntimeFailed = false;
 let activeLive: ChildProcessWithoutNullStreams | null = null;
 
 // Ultimo pedido de envio de live. Serve para o painel explicar uma falha sem
@@ -290,10 +296,138 @@ async function resolveEncoder(requested: string, profile: EncoderProfile): Promi
   };
 }
 
+// Erros do d3d11va. O FFmpeg tambem cai para software sozinho e escreve
+// "Failed setup for format d3d11va" no stderr; aqui deteta-se isso para
+// deixar de tentar o hardware nas ligacoes seguintes.
+function erroDeDescodificacaoHardware(stderr: string): boolean {
+  return /(failed setup for format d3d11va|no device available for decoder|hwaccel initialisation returned error|failed.*d3d11va|d3d11va.*(error|failed|not supported))/i.test(
+    stderr,
+  );
+}
+
+// Testa o caminho real: gera um H.264 pequeno com o libx264 e descodifica-o
+// com d3d11va. Se o FFmpeg nao conseguir usar o hardware, sai com erro ou
+// escreve "Failed setup for format d3d11va" e cai para software; o teste
+// falha e a live fica com descodificacao por software.
+async function testHwDecode(): Promise<EncoderTestResult> {
+  if (
+    hwDecodeProbeCache &&
+    Date.now() - hwDecodeProbeCache.at <=
+      (hwDecodeProbeCache.ok ? ENCODER_TEST_TTL_MS : ENCODER_TEST_FAIL_TTL_MS)
+  ) {
+    return hwDecodeProbeCache;
+  }
+  const startedAt = Date.now();
+  const tempFile = path.join(
+    os.tmpdir(),
+    `fblive-hwdecode-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mkv`,
+  );
+  let result: EncoderTestResult;
+  try {
+    await execFileAsync(
+      ffmpegBinary(),
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=1280x720:rate=30',
+        '-t',
+        '0.5',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-f',
+        'matroska',
+        tempFile,
+      ],
+      { timeout: ENCODER_TEST_TIMEOUT_MS, windowsHide: true },
+    );
+
+    let stderr = '';
+    try {
+      const probe = await execFileAsync(
+        ffmpegBinary(),
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-hwaccel',
+          HW_DECODE,
+          '-i',
+          tempFile,
+          '-f',
+          'null',
+          '-',
+        ],
+        { timeout: ENCODER_TEST_TIMEOUT_MS, windowsHide: true },
+      );
+      stderr = String(probe.stderr || '');
+    } catch (err) {
+      throw new Error(encoderErrorDetail(err));
+    }
+    if (erroDeDescodificacaoHardware(stderr)) {
+      throw new Error('o FFmpeg caiu para software');
+    }
+    result = { ok: true, ms: Date.now() - startedAt, error: '', at: Date.now() };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    result = {
+      ok: false,
+      ms: Date.now() - startedAt,
+      error: msg.slice(0, 200) || 'falha no teste do d3d11va',
+      at: Date.now(),
+    };
+  } finally {
+    try {
+      fs.unlinkSync(tempFile);
+    } catch {
+      // ignore
+    }
+  }
+  hwDecodeProbeCache = result;
+  return result;
+}
+
+interface ResolvedDecode {
+  hw: boolean;
+  name: string;
+  reason: string;
+}
+
+// So usa d3d11va quando o painel envia H.264 (VP8/VP9 nao tem d3d11va).
+async function resolveDecode(panel: string): Promise<ResolvedDecode> {
+  if (!/h264|avc1/i.test(panel)) {
+    return { hw: false, name: 'software', reason: 'o painel nao usa H.264' };
+  }
+  if (hwDecodeRuntimeFailed) {
+    return { hw: false, name: 'software', reason: 'd3d11va falhou numa ligacao anterior' };
+  }
+  if (process.platform !== 'win32') {
+    return { hw: false, name: 'software', reason: 'd3d11va so existe no Windows' };
+  }
+  const probe = await testHwDecode();
+  if (!probe.ok) {
+    return {
+      hw: false,
+      name: 'software',
+      reason: `d3d11va indisponivel: ${probe.error}`,
+    };
+  }
+  return { hw: true, name: HW_DECODE, reason: '' };
+}
+
 function buildLiveArgs(
   key: string,
   profile: EncoderProfile,
   codec: string,
+  hwDecode: boolean,
 ): string[] {
   const args = [
     '-hide_banner',
@@ -306,6 +440,9 @@ function buildLiveArgs(
     '-nostats',
     '-fflags',
     '+genpts',
+    // Descodificacao do H.264 do painel na placa grafica (Windows). So entra
+    // quando o teste do d3d11va passou; os quadros seguem para o encoder.
+    ...(hwDecode ? ['-hwaccel', HW_DECODE] : []),
     '-i',
     'pipe:0',
     // O WebM tem base de tempo 1/1000. Sem uma taxa de saida explicita, o
@@ -327,8 +464,10 @@ function buildLiveArgs(
     `${profile.bitrate}k`,
     '-bufsize',
     `${profile.bitrate * 2}k`,
-    '-pix_fmt',
-    'yuv420p',
+    // Com descodificacao por hardware os quadros chegam em NV12. Nao forcar
+    // yuv420p evita uma conversao por quadro; o encoder escolhe um formato
+    // que aceita e o H.264 sai sempre em 4:2:0.
+    ...(hwDecode ? [] : ['-pix_fmt', 'yuv420p']),
     '-g',
     String(profile.gop),
     '-c:a',
@@ -638,6 +777,9 @@ async function createAppServer(): Promise<void> {
       res.status(503).json({ ok: false, error: erro });
       return;
     }
+    // H.264 do painel: tenta descodificar com d3d11va (Windows). Se o teste
+    // ou uma ligacao anterior falharem, usa software sem parar a live.
+    const decode = await resolveDecode(String(req.query.panel || ''));
 
     res.status(200);
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -656,12 +798,16 @@ async function createAppServer(): Promise<void> {
       fallback: escolhido.fallback,
       testMs: escolhido.testMs,
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
+      // Descodificacao usada no H.264 que vem do painel.
+      decode: decode.name,
+      decodeHw: decode.hw,
+      decodeReason: decode.reason,
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
     });
 
     // A live envia apenas ao Facebook. Nunca grava ficheiro local.
-    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec), {
+    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, decode.hw), {
       windowsHide: true,
     });
     diagnostico.ffmpegAt = Date.now();
@@ -699,6 +845,9 @@ async function createAppServer(): Promise<void> {
     let stderrBuf = '';
     let stderrTudo = '';
     let hardwareFailed = false;
+    let decodeFailed = false;
+    // Guardado logo que aparece no stderr: o stderrTudo so guarda o fim.
+    let decodeBroken = false;
     let finished = false;
 
     const cleanLine = (line: string) => line.split(key).join('***').trim();
@@ -733,6 +882,12 @@ async function createAppServer(): Promise<void> {
         encoderRuntimeFailures.add(codec);
         hardwareFailed = true;
       }
+      // Se o d3d11va falhou (no arranque ou a meio), as ligacoes seguintes
+      // usam descodificacao por software.
+      if (decode.hw && (decodeBroken || erroDeDescodificacaoHardware(stderrTudo))) {
+        hwDecodeRuntimeFailed = true;
+        decodeFailed = true;
+      }
       // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
       // O fps real e os frames repetidos tambem vao, para confirmar fluidez.
       send({
@@ -744,6 +899,7 @@ async function createAppServer(): Promise<void> {
         dupFrames: framesRepetidos,
         outFrames: framesSaida,
         encoderFailed: hardwareFailed,
+        decodeFailed,
       });
       res.end();
     };
@@ -754,7 +910,12 @@ async function createAppServer(): Promise<void> {
       stderrBuf += texto;
       const lines = stderrBuf.split(/\r?\n/);
       stderrBuf = lines.pop() || '';
-      lines.forEach(emitLine);
+      for (const line of lines) {
+        if (decode.hw && !decodeBroken && erroDeDescodificacaoHardware(line)) {
+          decodeBroken = true;
+        }
+        emitLine(line);
+      }
     });
 
     ff.on('error', (err) => {

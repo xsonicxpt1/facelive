@@ -235,6 +235,7 @@ interface LiveSenderHandle extends LiveSender {
 function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
+  panelH264: boolean,
 ): LiveSenderHandle {
   let closed = false;
   let stopping = false;
@@ -278,6 +279,9 @@ function openLiveSender(
     key: cfg.stream_key.trim(),
     resolution: cfg.resolution,
     encoder: cfg.encoder,
+    // Diz ao servidor se o painel envia H.264: so entao vale a pena
+    // descodificar com d3d11va (hardware) no FFmpeg.
+    panel: panelH264 ? 'h264' : 'outro',
   });
   const startUrl = `/api/live/start?${query.toString()}`;
 
@@ -555,6 +559,9 @@ function openLiveSender(
             dupFrames?: number | string | null;
             outFrames?: number | string | null;
             encoderFailed?: boolean;
+            decode?: string;
+            decodeReason?: string;
+            decodeFailed?: boolean;
           };
           try {
             event = JSON.parse(line);
@@ -567,6 +574,16 @@ function openLiveSender(
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
             callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
+            if (event.decode === 'd3d11va') {
+              callbacks.onLog('[LIVE] Descodificacao do video: d3d11va (hardware).', 'info');
+            } else {
+              callbacks.onLog(
+                `[LIVE] Descodificacao do video: software${
+                  event.decodeReason ? ` (${event.decodeReason})` : ''
+                }.`,
+                'info',
+              );
+            }
             if (event.fallback) {
               callbacks.onLog(
                 '[LIVE] O codificador escolhido falhou. Usei CPU (libx264).',
@@ -594,6 +611,12 @@ function openLiveSender(
             if (event.encoderFailed) {
               callbacks.onLog(
                 '[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).',
+                'warning',
+              );
+            }
+            if (event.decodeFailed) {
+              callbacks.onLog(
+                '[LIVE] A descodificacao por hardware (d3d11va) falhou. As proximas ligacoes usam software.',
                 'warning',
               );
             }
@@ -1842,20 +1865,24 @@ export function useStreamEngine({
         onFooter(`A reconectar (tentativa ${attempt + 1} de 3)...`);
 
         try {
-          const handle = openLiveSender(cfg, {
-            onLog,
-            onStarted: (encoder) => setEncoderInUse(encoder),
-            onEnded: (err) => {
-              if (generation !== liveGenerationRef.current) return;
-              if (stoppingRef.current) return;
-              if (attemptActive) {
-                attemptEndError = err;
-                resolveAttemptEnded();
-                return;
-              }
-              handleLiveDropRef.current(err);
+          const handle = openLiveSender(
+            cfg,
+            {
+              onLog,
+              onStarted: (encoder) => setEncoderInUse(encoder),
+              onEnded: (err) => {
+                if (generation !== liveGenerationRef.current) return;
+                if (stoppingRef.current) return;
+                if (attemptActive) {
+                  attemptEndError = err;
+                  resolveAttemptEnded();
+                  return;
+                }
+                handleLiveDropRef.current(err);
+              },
             },
-          });
+            /h264|avc1/i.test(recorderMimeRef.current),
+          );
           attemptSender = handle;
           liveSenderRef.current = handle;
           // O gravador recomeca antes de o servidor responder.
@@ -2067,15 +2094,19 @@ export function useStreamEngine({
           liveStartingRef.current = true;
           pendingDropRef.current = null;
           const generation = ++liveGenerationRef.current;
-          const handle = openLiveSender(cfg, {
-            onLog,
-            onStarted: (encoder) => setEncoderInUse(encoder),
-            onEnded: (error) => {
-              if (generation !== liveGenerationRef.current) return;
-              if (stoppingRef.current) return;
-              handleLiveDropRef.current(error);
+          const handle = openLiveSender(
+            cfg,
+            {
+              onLog,
+              onStarted: (encoder) => setEncoderInUse(encoder),
+              onEnded: (error) => {
+                if (generation !== liveGenerationRef.current) return;
+                if (stoppingRef.current) return;
+                handleLiveDropRef.current(error);
+              },
             },
-          });
+            /h264|avc1/i.test(mimeType),
+          );
           liveSenderRef.current = handle;
           // O gravador arranca antes de o servidor responder. Os blocos entram
           // na fila do envio e o pedido parte logo com o inicio do ficheiro.
