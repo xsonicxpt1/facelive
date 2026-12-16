@@ -422,7 +422,7 @@ Os atalhos só funcionam com a janela focada.
 - **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
 - **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
 - **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
-- **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU. Confirme na consola que `[LIVE] Codec do painel:` mostra `h264`; se mostrar `vp8`, o H.264 nao esta disponivel neste Windows.
+- **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU. Confirme na consola que `[LIVE] Codec do painel:` mostra `h264`; se mostrar `vp8`, o H.264 nao esta disponivel neste Windows. Para saber onde esta o peso, veja a secao 13.
 - **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.22 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
 
 ## 12. Áudio do Windows
@@ -449,7 +449,33 @@ Com **Incluir áudio do sistema** marcado, a app tenta ligar o loopback do ecrã
 
 Com som a tocar, a barra **Jogo / sistema** em **Níveis e volumes** deve mexer. Se ficar a zero, confira primeiro o dispositivo predefinido e o modo exclusivo.
 
-## 13. Lista final
+## 13. Medir o CPU da app e comparar com o OBS
+
+O script `medir_cpu.ps1` le o CPU de cada processo uma vez por segundo e, no fim, mostra a media, o pico e o total. Assim ve se o peso esta na janela (renderer), no GPU, no servidor ou no FFmpeg, e compara com o OBS.
+
+1. Descarregue o script para uma pasta, por exemplo a Ambiente de Trabalho. Na linha de comandos (PowerShell):
+   `irm https://raw.githubusercontent.com/xsonicxpt1/facelive/main/medir_cpu.ps1 -OutFile medir_cpu.ps1`
+2. Abra a app, inicie a live e espere 10 a 15 segundos.
+3. Noutra janela do PowerShell, na pasta do script, corra:
+   `powershell -ExecutionPolicy Bypass -File .\medir_cpu.ps1 -Segundos 60`
+4. No fim, copie a tabela. O valor para comparar e **TOTAL app (Electron + FFmpeg)**.
+5. Pare a live da app. Abra o OBS com as mesmas definicoes (mesma resolucao, fps, kbps, encoder H.264 por hardware e a mesma cena) e faca uma live para o Facebook com a mesma duracao.
+6. Corra o mesmo script durante a live do OBS e compare **TOTAL OBS** com **TOTAL app**.
+
+Linhas da tabela:
+- `App: renderer (painel)` — janela, composicao e encoder do painel.
+- `App: GPU` — processo grafico do Electron (canvas, captura e encoder de hardware).
+- `App: utility` e `App: main (servidor)` — processos auxiliares e servidor local.
+- `App: FFmpeg` — FFmpeg que envia para o Facebook.
+- `OBS: principal` e `OBS: auxiliar` — OBS e fontes de navegador.
+
+Notas:
+- `Media CPU%` e a parte do CPU total do PC (como no Gestor de Tarefas). `Nucleos` e quantos nucleos estiveram ocupados em media. `Pico %` e o segundo mais pesado.
+- Feche o OBS durante o teste da app e feche a app durante o teste do OBS.
+- Use o mesmo jogo ou video e a mesma cena nos dois testes.
+- Se o OBS nao estiver aberto, a tabela mostra so a app.
+
+## 14. Lista final
 
 1. A app abre e mostra **● PARADO**.
 2. **Escolher Ecrã / Jogo** deixa a captura **● ATIVA** e mostra o nome da janela ou do ecrã.
