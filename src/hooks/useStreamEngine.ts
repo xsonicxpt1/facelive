@@ -197,6 +197,21 @@ function desenharEspera(
   );
 }
 
+// Descreve o que a captura entrega mesmo: '1920x1080 a 30 fps'. O tamanho vem
+// do video (frames reais); o fps vem das definicoes da faixa.
+function descreverCaptura(
+  settings: MediaTrackSettings | undefined,
+  videoWidth: number | undefined,
+  videoHeight: number | undefined,
+): string {
+  const w = videoWidth && videoWidth > 0 ? videoWidth : Number(settings?.width) || 0;
+  const h = videoHeight && videoHeight > 0 ? videoHeight : Number(settings?.height) || 0;
+  const fps = Number(settings?.frameRate) || 0;
+  const tamanho = w > 0 && h > 0 ? `${w}x${h}` : 'resolucao desconhecida';
+  const taxa = fps > 0 ? `${Math.round(fps)} fps` : 'fps desconhecido';
+  return `${tamanho} a ${taxa}`;
+}
+
 // Duracao legivel no resumo: '5 min 12 s' ou '1 h 3 min 9 s'.
 function formatarDuracao(segundos: number): string {
   const h = Math.floor(segundos / 3600);
@@ -1351,7 +1366,14 @@ export function useStreamEngine({
         }
         stopWebcamStream();
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: deviceId ? { deviceId: { exact: deviceId } } : true,
+          video: {
+            ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+            // A webcam entra pequena na cena: 640x360 chega e evita captar
+            // e descodificar 720p/1080p em cada quadro.
+            width: { ideal: 640 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 30 },
+          },
           audio: false,
         });
         const video = getHiddenVideo(webcamVideoRef);
@@ -1360,6 +1382,15 @@ export function useStreamEngine({
         webcamDeviceActiveRef.current = deviceId;
         await video.play();
         await new Promise((r) => setTimeout(r, 200));
+        const camTrack = stream.getVideoTracks()[0];
+        onLog(
+          `[WEBCAM] Captura real: ${descreverCaptura(
+            camTrack?.getSettings(),
+            video.videoWidth,
+            video.videoHeight,
+          )} (pedido 640x360 a 30 fps).`,
+          'info',
+        );
 
         const snapCanvas = document.createElement('canvas');
         snapCanvas.width = 320;
@@ -1540,6 +1571,16 @@ export function useStreamEngine({
 
         const trackLabel = displayStream.getVideoTracks()[0]?.label || '';
         setScreenSourceName(chosenName || trackLabel || 'Ecrã / Janela');
+        const trackEcra = displayStream.getVideoTracks()[0];
+        const videoEcra = screenVideoRef.current;
+        onLog(
+          `[CAPTURA] Ecra real: ${descreverCaptura(
+            trackEcra?.getSettings(),
+            videoEcra?.videoWidth,
+            videoEcra?.videoHeight,
+          )} (pedido ${profile.width}x${profile.height} a ${profile.fps} fps).`,
+          'info',
+        );
 
         displayStream.getVideoTracks()[0]?.addEventListener('ended', () => {
           // Ignora o fim de uma partilha antiga depois de trocar de fonte.
