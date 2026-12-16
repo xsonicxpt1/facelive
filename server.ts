@@ -290,31 +290,10 @@ async function resolveEncoder(requested: string, profile: EncoderProfile): Promi
   };
 }
 
-// Ficheiro MP4 da live, na pasta de videos do utilizador. Os editores abrem
-// MP4; o WebM do painel nao serve para editar.
-function liveRecordFile(): string {
-  const base =
-    (process.env.FBLIVE_RECORD_DIR || '').trim() || path.join(os.homedir(), 'Videos');
-  let dir = base;
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-  } catch {
-    // Sem permissao para a pasta dos videos: grava ao lado da app.
-    dir = process.cwd();
-  }
-  const dois = (n: number) => String(n).padStart(2, '0');
-  const agora = new Date();
-  const nome = `FB Live ${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(
-    agora.getDate(),
-  )} ${dois(agora.getHours())}-${dois(agora.getMinutes())}-${dois(agora.getSeconds())}.mp4`;
-  return path.join(dir, nome);
-}
-
 function buildLiveArgs(
   key: string,
   profile: EncoderProfile,
   codec: string,
-  recordFile?: string | null,
 ): string[] {
   const args = [
     '-hide_banner',
@@ -362,28 +341,17 @@ function buildLiveArgs(
     '2',
   );
 
-  if (!recordFile) {
-    args.push(
-      '-f',
-      'flv',
-      // Envia cada bloco logo que fica pronto, em vez de juntar em memoria.
-      '-flush_packets',
-      '1',
-      '-flvflags',
-      'no_duration_filesize',
-      `${RTMPS_BASE}/${key}`,
-    );
-    return args;
-  }
-
-  // Uma so codificacao, dois destinos: o Facebook e o ficheiro MP4.
-  // O tee manda os mesmos dados para os dois. Se o ficheiro falhar, a live
-  // continua (onfail=ignore).
-  const destinos = [
-    `[f=flv:flush_packets=1:flvflags=no_duration_filesize]${RTMPS_BASE}/${key}`,
-    `[f=mp4:movflags=+faststart:onfail=ignore]${recordFile}`,
-  ];
-  args.push('-map', '0:v', '-map', '0:a', '-f', 'tee', destinos.join('|'));
+  // A live envia apenas ao Facebook. Nunca grava ficheiro local.
+  args.push(
+    '-f',
+    'flv',
+    // Envia cada bloco logo que fica pronto, em vez de juntar em memoria.
+    '-flush_packets',
+    '1',
+    '-flvflags',
+    'no_duration_filesize',
+    `${RTMPS_BASE}/${key}`,
+  );
 
   return args;
 }
@@ -681,9 +649,6 @@ async function createAppServer(): Promise<void> {
       res.write(`${JSON.stringify(payload)}\n`);
     };
 
-    // A mesma codificacao vai para o Facebook e para o ficheiro MP4.
-    const recordFile = liveRecordFile();
-
     send({
       type: 'starting',
       encoder: codec,
@@ -693,11 +658,10 @@ async function createAppServer(): Promise<void> {
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
-      // Onde fica o ficheiro da live. O painel mostra o caminho na consola.
-      record: recordFile,
     });
 
-    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, recordFile), {
+    // A live envia apenas ao Facebook. Nunca grava ficheiro local.
+    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec), {
       windowsHide: true,
     });
     diagnostico.ffmpegAt = Date.now();
@@ -762,16 +726,6 @@ async function createAppServer(): Promise<void> {
       if (stderrBuf) {
         emitLine(stderrBuf);
         stderrBuf = '';
-      }
-      // Sem imagem nao ha video: nao deixa um MP4 vazio na pasta.
-      if (!ok) {
-        try {
-          if (fs.existsSync(recordFile) && fs.statSync(recordFile).size < 1024) {
-            fs.unlinkSync(recordFile);
-          }
-        } catch {
-          // ignore
-        }
       }
       // Se o FFmpeg caiu por erro do codificador de hardware, guarda a falha.
       // A proxima ligacao (reconexao ou novo Iniciar Live) usa CPU.
@@ -1326,8 +1280,6 @@ async function createAppServer(): Promise<void> {
     const alertBottom = String(cfg.alert_position || '') === 'Fundo Centro';
     const mic = String(cfg.mic_device || '').trim();
     const desktop = String(cfg.desktop_device || '').trim();
-    const outputMode = String(cfg.output_mode || 'live'); // Iniciar Live forca sempre live, mesmo se o config ficar em file.
-    const outputFile = String(cfg.output_file || 'teste_stream.mkv');
 
     const parts: string[] = [
       'ffmpeg',
@@ -1378,13 +1330,8 @@ async function createAppServer(): Promise<void> {
     parts.push('-c:v', codec, '-b:v', `${profile.bitrate}k`, '-g', String(profile.gop), '-pix_fmt', 'yuv420p');
     parts.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
 
-    if (outputMode === 'file') {
-      parts.push('-f', 'matroska', `"${outputFile}"`);
-    } else {
-      // Iniciar Live envia sempre ao Facebook; o campo output_mode do config
-      // so serve para escolher o nome do ficheiro quando se faz apenas gravacao.
-      parts.push('-flvflags', 'no_duration_filesize', '-f', 'flv', 'rtmps://live-api-s.facebook.com:443/rtmp/***');
-    }
+    // A live envia sempre ao Facebook. Nunca grava ficheiro local.
+    parts.push('-flvflags', 'no_duration_filesize', '-f', 'flv', 'rtmps://live-api-s.facebook.com:443/rtmp/***');
 
     res.json({ command: parts.join(' ') });
   });

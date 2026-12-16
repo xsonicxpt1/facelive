@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.26 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.27 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.26** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.27** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -176,7 +176,7 @@ Com a espera desligada, a cena mostra o texto de aviso **Cena sem captura de ecr
 - O botão da pasta muda o nome para `gravacao_live.webm` ou repõe `teste_stream.webm`.
 - Na gravação, o ficheiro é descarregado quando clica em **Parar Gravação**.
 
-Durante a live, a app grava também um **MP4** na pasta **Vídeos** do Windows, com o nome `FB Live <data> <hora>.mp4`. Usa a mesma imagem e o mesmo áudio que vão para o Facebook, numa só codificação. A consola mostra o caminho completo ao iniciar e ao parar.
+Durante a live, nenhum ficheiro é escrito no disco. A live envia a imagem e o áudio ao Facebook.
 
 Por defeito, a saída é **Live (para o Facebook)**. Se o separador **Transmissão** estiver em **Ficheiro (MP4 no disco)** e clicar em **Iniciar Live**, o programa força **Live** e não grava o MP4; só o botão **Gravar** escreve o ficheiro.
 
@@ -192,7 +192,7 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264). Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e, se o hardware falhou, a ligação seguinte usa CPU (libx264). A ligação falhada conta no resumo.
 
-Cada ligação ao Facebook grava o seu MP4. Se houver reconexão, ficam vários ficheiros e o resumo mostra todos.
+Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o resumo soma as ligações.
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
@@ -314,12 +314,12 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg, código de saída do FFmpeg e o ficheiro MP4. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0. MP4: C:\Users\...\Videos\FB Live 2026-12-15 03-06-30.mp4`
-- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0. MP4: C:\Users\...\FB Live ... 03-06-30.mp4, C:\Users\...\FB Live ... 03-22-10.mp4`
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0`
+- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
-- No rodapé aparece o mesmo resumo, com o nome do ficheiro em vez do caminho completo. Com vários MP4, mostra `MP4: 2 ficheiros`.
+- O resumo não menciona nenhum ficheiro; a live não grava no disco.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
 - Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).` e a ligação seguinte já usa CPU.
 
@@ -333,8 +333,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.26. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.26).`
+- `[UPDATE] Versao nova disponivel: 1.2.27. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.27).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -342,8 +342,8 @@ Acima de 5% a imagem pode ficar aos saltos.
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.26. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.26 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.27. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.27 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 

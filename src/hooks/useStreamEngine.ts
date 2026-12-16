@@ -93,7 +93,6 @@ interface LiveConnectionStats {
   outFrames: number | null;
   sendSeconds: number;
   exitCode: number | null;
-  recordFile: string;
 }
 
 interface LiveSummaryTotals {
@@ -103,7 +102,6 @@ interface LiveSummaryTotals {
   totalFrames: number | null;
   falhas: number;
   codigoFinal: number | null;
-  mp4Files: string[];
 }
 
 function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
@@ -116,7 +114,6 @@ function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
   let temFrames = false;
   let falhas = 0;
   let codigoFinal: number | null = null;
-  const mp4Files: string[] = [];
 
   for (const ligacao of ligacoes) {
     total += 1;
@@ -136,9 +133,6 @@ function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
       falhas += 1;
     }
     codigoFinal = ligacao.exitCode;
-    if (ligacao.recordFile && !mp4Files.includes(ligacao.recordFile)) {
-      mp4Files.push(ligacao.recordFile);
-    }
   }
 
   return {
@@ -148,16 +142,14 @@ function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
     totalFrames: temFrames ? framesSoma : null,
     falhas,
     codigoFinal: total > 0 ? codigoFinal : null,
-    mp4Files,
   };
 }
 
 interface LiveSender {
   push: (blob: Blob) => void;
   stop: () => Promise<void>;
-  // Codigo de saida do FFmpeg e ficheiro MP4 da live, para o resumo do fim.
+  // Codigo de saida do FFmpeg, para o resumo do fim.
   exitCode?: () => number | null;
-  recordFile?: () => string;
   // fps real, imagens repetidas e tempo de envio desta ligacao.
   stats?: () => LiveConnectionStats;
 }
@@ -242,8 +234,6 @@ function openLiveSender(
     resolveStartGate = resolve;
   });
 
-  // Ficheiro MP4 da live, no PC. O servidor diz onde ficou.
-  let recordFile = '';
   // Codigo de saida do FFmpeg, para o resumo do fim.
   let endCode: number | null = null;
   // Progresso do FFmpeg: fps real, frames repetidos e frames de saida.
@@ -325,9 +315,6 @@ function openLiveSender(
       new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
     ]);
     if (sendEndedAt === null) sendEndedAt = Date.now();
-    if (recordFile) {
-      callbacks.onLog(`[LIVE] Gravacao MP4 guardada: ${recordFile}`, 'info');
-    }
     abort.abort();
     await openLoop.catch(() => {});
   };
@@ -537,7 +524,6 @@ function openLiveSender(
             encoder?: string;
             fallback?: boolean;
             server?: string;
-            record?: string;
             code?: number;
             level?: string;
             message?: string;
@@ -557,10 +543,6 @@ function openLiveSender(
             if (sendStartedAt === null) sendStartedAt = Date.now();
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
-            if (event.record) {
-              recordFile = event.record;
-              callbacks.onLog(`[LIVE] A gravar a live em MP4: ${recordFile}`, 'info');
-            }
             callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
             if (event.fallback) {
               callbacks.onLog(
@@ -637,7 +619,6 @@ function openLiveSender(
     stop,
     started: startedPromise,
     exitCode: () => endCode,
-    recordFile: () => recordFile,
     stats: () => ({
       sendFps: envioFps,
       dupFrames: framesRepetidos,
@@ -647,7 +628,6 @@ function openLiveSender(
           ? Math.max(0, (sendEndedAt - sendStartedAt) / 1000)
           : 0,
       exitCode: endCode,
-      recordFile,
     }),
   };
 }
@@ -2147,7 +2127,6 @@ export function useStreamEngine({
       if (
         dados.sendSeconds > 0 ||
         dados.exitCode !== null ||
-        dados.recordFile ||
         dados.outFrames !== null
       ) {
         statsLigacoes.push(dados);
@@ -2224,23 +2203,13 @@ export function useStreamEngine({
           : sender?.exitCode
             ? sender.exitCode()
             : null;
-      const mp4Atual = sender?.recordFile ? sender.recordFile() : '';
-      const mp4Files =
-        totais.mp4Files.length > 0 ? totais.mp4Files : mp4Atual ? [mp4Atual] : [];
       const codigo = codigoFinal === null ? 'sem codigo' : `codigo ${codigoFinal}`;
       onLog(
-        `[LIVE] Resumo: ${partes.join(', ')}. FFmpeg: ${codigo}.${
-          mp4Files.length > 0 ? ` MP4: ${mp4Files.join(', ')}` : ''
-        }`,
+        `[LIVE] Resumo: ${partes.join(', ')}. FFmpeg: ${codigo}`,
         'info',
       );
-      // No rodape fica so o nome do ficheiro; o caminho completo esta na consola.
-      const nomesMp4 = mp4Files
-        .map((ficheiro) => ficheiro.split(/[\\/]/).pop() || '')
-        .filter(Boolean);
-      const nomeMp4 = nomesMp4.length > 1 ? `${nomesMp4.length} ficheiros` : nomesMp4[0] || '';
       onFooter(
-        `Resumo: ${partes.join(' | ')} | FFmpeg: ${codigo}${nomeMp4 ? ` | MP4: ${nomeMp4}` : ''}`,
+        `Resumo: ${partes.join(' | ')} | FFmpeg: ${codigo}`,
       );
     }
 
