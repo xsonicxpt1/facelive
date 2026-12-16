@@ -1941,14 +1941,25 @@ export function useStreamEngine({
         }
         const combined = new MediaStream(tracks);
 
-        // VP8 primeiro: gasta bem menos CPU do que VP9 no painel. O servidor
-        // volta a codificar para H.264, por isso o ganho de VP9 perde-se.
-        const mimeCandidates = [
-          'video/webm;codecs=vp8,opus',
-          'video/webm;codecs=vp9,opus',
-          'video/webm',
-          'video/mp4',
-        ];
+        // Na live, H.264 primeiro: no Windows o Chromium usa o encoder de
+        // hardware (NVENC/AMF/QuickSync), que gasta muito menos CPU do que o
+        // VP8, que e sempre software. Se nao houver H.264, cai para VP8.
+        // Na gravacao fica VP8: o ficheiro transferido continua a ser WebM.
+        const mimeCandidates = fileMode
+          ? [
+              'video/webm;codecs=vp8,opus',
+              'video/webm;codecs=vp9,opus',
+              'video/webm',
+              'video/mp4',
+            ]
+          : [
+              'video/webm;codecs=h264,opus',
+              'video/webm;codecs=h264',
+              'video/webm;codecs=vp8,opus',
+              'video/webm;codecs=vp9,opus',
+              'video/webm',
+              'video/mp4',
+            ];
         const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
