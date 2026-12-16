@@ -310,6 +310,14 @@ function openLiveSender(
       resolveEnded();
       rejectStarted(new Error('Envio cancelado antes de arrancar.'));
     }
+    // Pede ao servidor para fechar o stdin do FFmpeg: ele acaba de codificar,
+    // sai e o evento 'end' chega com o fps, as repeticoes e o codigo.
+    // Sem isto, o cliente esperava 15 s e cortava o pedido sem resumo.
+    try {
+      await fetch('/api/live/stop', { method: 'POST' });
+    } catch {
+      // Se falhar, o corte do pedido abaixo fecha o FFmpeg.
+    }
     await Promise.race([
       endedPromise,
       new Promise<void>((resolve) => window.setTimeout(resolve, 15000)),
@@ -723,6 +731,8 @@ export function useStreamEngine({
   const handleLiveDropRef = useRef<(error: string | null) => void>(() => {});
   const recordedChunksRef = useRef<Blob[]>([]);
   const compositorTimerRef = useRef<number | null>(null);
+  // Faixa do canvas.captureStream(0): cada composicao pede uma imagem.
+  const captureTrackRef = useRef<CanvasCaptureMediaStreamTrack | null>(null);
   const startedAtRef = useRef<number>(0);
   const framesDrawnRef = useRef<number>(0);
   const statsWindowStartRef = useRef<number>(0);
@@ -1057,7 +1067,9 @@ export function useStreamEngine({
     const cfg = getConfig();
     const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
     const canvas = getCompositorCanvas(profile.width, profile.height);
-    const ctx = canvas.getContext('2d');
+    // Canvas opaco: a imagem vai para video, sem canal alfa. Gasta menos e
+    // evita o aviso de alpha do VP8.
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
     ensureOverlayImageLoaded(cfg.overlay_data_url);
@@ -1269,11 +1281,21 @@ export function useStreamEngine({
     }
 
     framesDrawnRef.current += 1;
+    // Captura explicita: uma imagem por cada composicao. Assim o
+    // MediaRecorder recebe exatamente os quadros que foram desenhados.
+    const track = captureTrackRef.current;
+    if (track) {
+      try {
+        track.requestFrame();
+      } catch {
+        // A faixa pode ja ter fechado.
+      }
+    }
   }, [ensureOverlayImageLoaded, getAlertText, getConfig]);
 
   const stopCompositorLoop = useCallback(() => {
     if (compositorTimerRef.current !== null) {
-      window.clearInterval(compositorTimerRef.current);
+      window.clearTimeout(compositorTimerRef.current);
       compositorTimerRef.current = null;
     }
     // Sem cena a correr nao ha contagem.
@@ -1288,14 +1310,20 @@ export function useStreamEngine({
       waitingUntilRef.current = cfg.waiting_enabled
         ? Date.now() + Math.max(1, Math.round(cfg.waiting_minutes)) * 60_000
         : 0;
-      // Arredonda para baixo de proposito: 17 ms davam 58.8 fps a 60 fps e o
-      // FFmpeg repetia imagens para encher a taxa. 16 ms fica acima de 60 fps
-      // e o captureStream(60) escolhe os frames certos. A 30 fps, 33 ms.
-      const intervalMs = Math.max(1, Math.floor(1000 / Math.max(5, fps)));
-      drawCompositorFrame();
-      compositorTimerRef.current = window.setInterval(() => {
+      // Relogio absoluto: cada quadro soma 1000/fps ms. A media fica nos fps
+      // pedidos (60), sem o desvio de um intervalo fixo de 16 ms (62.5 fps).
+      // Se um quadro atrasar mais do que um periodo, reancora para nao
+      // disparar uma rajada de imagens seguidas.
+      const frameMs = 1000 / Math.max(5, fps);
+      let nextAt = performance.now();
+      const tick = () => {
         drawCompositorFrame();
-      }, intervalMs);
+        const now = performance.now();
+        nextAt += frameMs;
+        if (nextAt < now) nextAt = now + frameMs;
+        compositorTimerRef.current = window.setTimeout(tick, Math.max(0, nextAt - performance.now()));
+      };
+      tick();
     },
     [drawCompositorFrame, getConfig, stopCompositorLoop],
   );
@@ -1553,6 +1581,15 @@ export function useStreamEngine({
 
   const releaseCaptureStreams = useCallback(() => {
     stopSystemAudioStream();
+    const captureTrack = captureTrackRef.current;
+    captureTrackRef.current = null;
+    if (captureTrack) {
+      try {
+        captureTrack.stop();
+      } catch {
+        // ignore
+      }
+    }
     if (screenStreamRef.current) {
       screenStreamRef.current.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
@@ -1931,15 +1968,26 @@ export function useStreamEngine({
         }
 
         const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
-        startCompositorLoop(profile.fps);
 
         const canvas = getCompositorCanvas(profile.width, profile.height);
-        const videoStream = canvas.captureStream(profile.fps);
+        // Captura explicita (taxa 0): o requestFrame em cada composicao
+        // entrega uma imagem por quadro desenhado, sem saltos proprios.
+        const videoStream = canvas.captureStream(0);
+        const captureTrack = videoStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+        if (captureTrackRef.current && captureTrackRef.current !== captureTrack) {
+          try {
+            captureTrackRef.current.stop();
+          } catch {
+            // ignore
+          }
+        }
+        captureTrackRef.current = captureTrack || null;
         const tracks = [...videoStream.getVideoTracks()];
         if (mixedDestRef.current) {
           tracks.push(...mixedDestRef.current.stream.getAudioTracks());
         }
         const combined = new MediaStream(tracks);
+        startCompositorLoop(profile.fps);
 
         // Na live, H.264 primeiro: no Windows o Chromium usa o encoder de
         // hardware (NVENC/AMF/QuickSync), que gasta muito menos CPU do que o

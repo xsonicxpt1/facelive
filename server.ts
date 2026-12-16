@@ -816,6 +816,19 @@ async function createAppServer(): Promise<void> {
     res.status(204).end();
   });
 
+  // Paragem com ordem: o FFmpeg recebe EOF no stdin, acaba de codificar o que
+  // falta e sai. O evento 'end' chega ao painel com o fps e as repeticoes.
+  app.post('/api/live/stop', (_req: Request, res: Response) => {
+    if (activeLive && !activeLive.stdin.destroyed) {
+      try {
+        activeLive.stdin.end();
+      } catch {
+        // ignore
+      }
+    }
+    res.status(204).end();
+  });
+
   app.use(express.json({ limit: '1mb' }));
 
   // Valida a live antes de abrir o corpo em streaming. Assim os erros
