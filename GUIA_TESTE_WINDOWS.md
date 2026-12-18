@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.34 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.35 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.34** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.35** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -189,7 +189,7 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 - **Qualidade**: `720p 30fps (2500 kbps)`, `720p 60fps (3500 kbps)` ou `1080p 60fps (4500 kbps)`.
 - **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
-- Na live, o painel usa primeiro **H.264** (encoder de hardware no Windows) e so cai para **VP8** se o sistema nao suportar H.264. A consola mostra `[LIVE] Codec do painel: ...`.
+- Na live, o painel usa primeiro **H.264** (encoder de hardware no Windows) e so cai para **VP8** se o sistema nao suportar H.264. A consola mostra `[LIVE] Codec do painel: ...`. Com H.264 na resolução e bitrate pedidos, o FFmpeg copia o vídeo sem recodificar (remux).
 
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264). Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e, se o hardware falhou, a ligação seguinte usa CPU (libx264). A ligação falhada conta no resumo.
 
@@ -278,7 +278,7 @@ Permissões do token: `publish_video` para o perfil; `pages_manage_posts` e `pag
 
 ## 8. Iniciar Live no Facebook
 
-O painel compõe a cena e envia o vídeo para o servidor local. O FFmpeg converte para H.264/AAC e publica no Facebook por RTMPS.
+O painel compõe a cena e envia o vídeo para o servidor local. Quando o painel já envia H.264 na resolução e bitrate pedidos, o FFmpeg copia o vídeo sem recodificar (remux, `-c:v copy`) e só converte o áudio para AAC. Se a cópia não for possível ou falhar, o FFmpeg recodifica o vídeo e publica no Facebook por RTMPS.
 
 ### Criar a live pelo programa
 
@@ -304,7 +304,11 @@ Esta opção precisa da API ligada.
 **Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta e a consola mostra:
 
 - `[LIVE] Teste do FFmpeg antes da live: h264_nvenc OK em 800 ms.`
+- `[LIVE] Servidor pronto. A enviar para o Facebook sem recodificar o video (copia H.264).` — o painel envia H.264 na resolução e bitrate pedidos e o FFmpeg faz remux (`-c:v copy`).
+- `[LIVE] Video: remux direto (copia H.264, sem recodificar).` — não há descodificação nem codificação de vídeo; só o áudio passa a AAC.
+- Ou, quando não há cópia direta:
 - `[LIVE] Servidor pronto. A enviar para o Facebook com libx264.`
+- `[LIVE] Video: recodificar (<motivo>).` — o FFmpeg volta a codificar. Motivos comuns: `o painel nao usa H.264`, `resolucao do painel ... diferente de ...`, `bitrate do painel ... diferente de ...`, `a copia falhou numa ligacao anterior`, `o teste do remux falhou: ...`.
 - `[LIVE] Descodificacao do video: d3d11va (hardware).` — o FFmpeg esta a descodificar o H.264 que vem do painel na placa grafica (so no Windows e so quando o painel usa H.264).
 - `[LIVE] Descodificacao do video: software (<motivo>).` — a descodificacao e feita no CPU. Motivos comuns: `o painel nao usa H.264`, `d3d11va indisponivel: ...`, `d3d11va so existe no Windows`, `d3d11va falhou numa ligacao anterior`.
 - `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
@@ -326,6 +330,7 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
 - Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).` e a ligação seguinte já usa CPU.
 - Se a descodificação por hardware falhar (no arranque ou a meio), a consola mostra `[LIVE] A descodificacao por hardware (d3d11va) falhou. As proximas ligacoes usam software.` e a ligação seguinte usa software.
+- Se a cópia direta do H.264 falhar (no arranque ou a meio), a consola mostra `[LIVE] A copia direta do H.264 falhou. As proximas ligacoes recodificam.` e a ligação seguinte recodifica o vídeo.
 
 **Fps do envio** é a taxa que o FFmpeg escreveu. **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa. A percentagem é sobre o total de frames do envio. Abaixo de 1% é bom. Acima de 1%, o resumo mostra um aviso:
 
@@ -339,8 +344,8 @@ Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o 
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.34. A descarregar em segundo plano.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.34).`
+- `[UPDATE] Versao nova disponivel: 1.2.35. A descarregar em segundo plano.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.35).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -348,8 +353,8 @@ Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o 
 
 **Com uma live ou gravacao a decorrer, nada aparece por cima da janela.** A atualizacao escreve so duas linhas na consola e a instalacao fica para quando a app fechar:
 
-- `[UPDATE] Versao nova disponivel: 1.2.34. A descarregar em segundo plano.`
-- `[UPDATE] Versao 1.2.34 pronta. Instala ao fechar a app.`
+- `[UPDATE] Versao nova disponivel: 1.2.35. A descarregar em segundo plano.`
+- `[UPDATE] Versao 1.2.35 pronta. Instala ao fechar a app.`
 
 Nao ha botao "Reiniciar agora" nesse caso, para a transmissao nao parar. O aviso com botoes volta quando a live terminar.
 

@@ -232,10 +232,17 @@ interface LiveSenderHandle extends LiveSender {
 // Corre em segundo plano: quem chama recebe logo o controle, arranca o
 // gravador e espera por `started`. Assim o corpo do pedido parte com dados em
 // vez de ficar vazio a espera do gravador.
+interface PanelVideoInfo {
+  h264: boolean;
+  width: number;
+  height: number;
+  bitrate: number;
+}
+
 function openLiveSender(
   cfg: StreamerConfig,
   callbacks: LiveSenderCallbacks,
-  panelH264: boolean,
+  panel: PanelVideoInfo,
 ): LiveSenderHandle {
   let closed = false;
   let stopping = false;
@@ -279,9 +286,12 @@ function openLiveSender(
     key: cfg.stream_key.trim(),
     resolution: cfg.resolution,
     encoder: cfg.encoder,
-    // Diz ao servidor se o painel envia H.264: so entao vale a pena
-    // descodificar com d3d11va (hardware) no FFmpeg.
-    panel: panelH264 ? 'h264' : 'outro',
+    // Diz ao servidor se o painel envia H.264 e em que resolucao e bitrate.
+    // So entao o FFmpeg copia o video sem recodificar (remux).
+    panel: panel.h264 ? 'h264' : 'outro',
+    panel_w: String(panel.width),
+    panel_h: String(panel.height),
+    panel_kbps: String(panel.bitrate),
   });
   const startUrl = `/api/live/start?${query.toString()}`;
 
@@ -559,6 +569,9 @@ function openLiveSender(
             dupFrames?: number | string | null;
             outFrames?: number | string | null;
             encoderFailed?: boolean;
+            videoCopy?: boolean;
+            videoReason?: string;
+            copyFailed?: boolean;
             decode?: string;
             decodeReason?: string;
             decodeFailed?: boolean;
@@ -573,16 +586,33 @@ function openLiveSender(
             if (sendStartedAt === null) sendStartedAt = Date.now();
             const encoder = event.encoder || cfg.encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
-            callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
-            if (event.decode === 'd3d11va') {
-              callbacks.onLog('[LIVE] Descodificacao do video: d3d11va (hardware).', 'info');
-            } else {
+            if (event.videoCopy) {
               callbacks.onLog(
-                `[LIVE] Descodificacao do video: software${
-                  event.decodeReason ? ` (${event.decodeReason})` : ''
+                '[LIVE] Servidor pronto. A enviar para o Facebook sem recodificar o video (copia H.264).',
+                'info',
+              );
+              callbacks.onLog(
+                '[LIVE] Video: remux direto (copia H.264, sem recodificar).',
+                'info',
+              );
+            } else {
+              callbacks.onLog(`[LIVE] Servidor pronto. A enviar para o Facebook com ${encoder}.`, 'info');
+              callbacks.onLog(
+                `[LIVE] Video: recodificar${
+                  event.videoReason ? ` (${event.videoReason})` : ''
                 }.`,
                 'info',
               );
+              if (event.decode === 'd3d11va') {
+                callbacks.onLog('[LIVE] Descodificacao do video: d3d11va (hardware).', 'info');
+              } else {
+                callbacks.onLog(
+                  `[LIVE] Descodificacao do video: software${
+                    event.decodeReason ? ` (${event.decodeReason})` : ''
+                  }.`,
+                  'info',
+                );
+              }
             }
             if (event.fallback) {
               callbacks.onLog(
@@ -595,7 +625,7 @@ function openLiveSender(
             if (demora > 2000) {
               callbacks.onLog(`[LIVE] O servidor demorou ${demora} ms a abrir o envio.`, 'warning');
             }
-            callbacks.onStarted(encoder);
+            callbacks.onStarted(event.videoCopy ? 'H.264 (copia direta)' : encoder);
             started = true;
             startedFlag = true;
             // A fila sequencial arranca agora, com os primeiros blocos.
@@ -617,6 +647,12 @@ function openLiveSender(
             if (event.decodeFailed) {
               callbacks.onLog(
                 '[LIVE] A descodificacao por hardware (d3d11va) falhou. As proximas ligacoes usam software.',
+                'warning',
+              );
+            }
+            if (event.copyFailed) {
+              callbacks.onLog(
+                '[LIVE] A copia direta do H.264 falhou. As proximas ligacoes recodificam.',
                 'warning',
               );
             }
@@ -1879,7 +1915,12 @@ export function useStreamEngine({
                 handleLiveDropRef.current(err);
               },
             },
-            /h264|avc1/i.test(recorderMimeRef.current),
+            {
+              h264: /h264|avc1/i.test(recorderMimeRef.current),
+              width: profile.width,
+              height: profile.height,
+              bitrate: profile.bitrate,
+            },
           );
           attemptSender = handle;
           liveSenderRef.current = handle;
@@ -2103,7 +2144,12 @@ export function useStreamEngine({
                 handleLiveDropRef.current(error);
               },
             },
-            /h264|avc1/i.test(mimeType),
+            {
+              h264: /h264|avc1/i.test(mimeType),
+              width: profile.width,
+              height: profile.height,
+              bitrate: profile.bitrate,
+            },
           );
           liveSenderRef.current = handle;
           // O gravador arranca antes de o servidor responder. Os blocos entram

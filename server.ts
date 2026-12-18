@@ -84,6 +84,11 @@ const encoderRuntimeFailures = new Set<string>();
 const HW_DECODE = 'd3d11va';
 let hwDecodeProbeCache: EncoderTestResult | null = null;
 let hwDecodeRuntimeFailed = false;
+// Remux direto (-c:v copy): o painel ja envia H.264 na resolucao e bitrate
+// pedidos. O teste fica em cache e, se a copia falhar a meio, as ligacoes
+// seguintes voltam a recodificar.
+let remuxProbeCache: EncoderTestResult | null = null;
+let copyRuntimeFailed = false;
 let activeLive: ChildProcessWithoutNullStreams | null = null;
 
 // Ultimo pedido de envio de live. Serve para o painel explicar uma falha sem
@@ -423,11 +428,177 @@ async function resolveDecode(panel: string): Promise<ResolvedDecode> {
   return { hw: true, name: HW_DECODE, reason: '' };
 }
 
+// Erros que apontam para a copia direta do video (contentor, codec ou
+// cabecalho). Falhas de rede ou da Stream Key nao entram aqui, para nao
+// desligar o remux sem necessidade.
+function erroDeCopia(stderr: string): boolean {
+  return /(could not write header|incorrect codec parameters|not currently supported in container|not compatible with flv|dimensions not set|picture size 0x0|error initializing output stream|stream copy|copy.*(failed|error)|(failed|error).*copy|invalid argument)/i.test(
+    stderr,
+  );
+}
+
+// Testa o caminho real do remux: gera um H.264 pequeno num contentor Matroska
+// (como o WebM do painel) e copia-o para FLV com audio AAC. Se o FFmpeg nao
+// conseguir copiar o H.264 para FLV, o teste falha e a live recodifica.
+async function testRemux(): Promise<EncoderTestResult> {
+  if (
+    remuxProbeCache &&
+    Date.now() - remuxProbeCache.at <=
+      (remuxProbeCache.ok ? ENCODER_TEST_TTL_MS : ENCODER_TEST_FAIL_TTL_MS)
+  ) {
+    return remuxProbeCache;
+  }
+  const startedAt = Date.now();
+  const stamp = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tempIn = path.join(os.tmpdir(), `fblive-remux-in-${stamp}.mkv`);
+  const tempOut = path.join(os.tmpdir(), `fblive-remux-out-${stamp}.flv`);
+  let result: EncoderTestResult;
+  try {
+    await execFileAsync(
+      ffmpegBinary(),
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=1280x720:rate=30',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:sample_rate=48000',
+        '-t',
+        '0.5',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'pcm_s16le',
+        '-f',
+        'matroska',
+        tempIn,
+      ],
+      { timeout: ENCODER_TEST_TIMEOUT_MS, windowsHide: true },
+    );
+
+    let stderr = '';
+    try {
+      const probe = await execFileAsync(
+        ffmpegBinary(),
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-i',
+          tempIn,
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '160k',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          '-f',
+          'flv',
+          tempOut,
+        ],
+        { timeout: ENCODER_TEST_TIMEOUT_MS, windowsHide: true },
+      );
+      stderr = String(probe.stderr || '');
+    } catch (err) {
+      throw new Error(encoderErrorDetail(err));
+    }
+    if (stderr.trim()) {
+      throw new Error(stderr.trim().split(/\r?\n/)[0].slice(0, 200));
+    }
+    if (!fs.existsSync(tempOut) || fs.statSync(tempOut).size === 0) {
+      throw new Error('o FLV de teste saiu vazio');
+    }
+    result = { ok: true, ms: Date.now() - startedAt, error: '', at: Date.now() };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    result = {
+      ok: false,
+      ms: Date.now() - startedAt,
+      error: msg.slice(0, 200) || 'falha no teste do remux',
+      at: Date.now(),
+    };
+  } finally {
+    for (const f of [tempIn, tempOut]) {
+      try {
+        fs.unlinkSync(f);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  remuxProbeCache = result;
+  return result;
+}
+
+interface ResolvedVideoMode {
+  copy: boolean;
+  reason: string;
+}
+
+// So copia o video quando o painel ja envia H.264 na resolucao e no bitrate
+// pedidos, o teste do remux passou e uma copia anterior nao falhou.
+async function resolveVideoMode(
+  panel: string,
+  panelW: string,
+  panelH: string,
+  panelKbps: string,
+  profile: EncoderProfile,
+): Promise<ResolvedVideoMode> {
+  if (!/h264|avc1/i.test(panel)) {
+    return { copy: false, reason: 'o painel nao usa H.264' };
+  }
+  const w = Number(panelW);
+  const h = Number(panelH);
+  const kbps = Number(panelKbps);
+  if (!w || !h) {
+    return { copy: false, reason: 'o painel nao informou a resolucao' };
+  }
+  if (w !== profile.width || h !== profile.height) {
+    return {
+      copy: false,
+      reason: `resolucao do painel ${w}x${h} diferente de ${profile.width}x${profile.height}`,
+    };
+  }
+  if (!kbps) {
+    return { copy: false, reason: 'o painel nao informou o bitrate' };
+  }
+  if (kbps !== profile.bitrate) {
+    return {
+      copy: false,
+      reason: `bitrate do painel ${kbps} kbps diferente de ${profile.bitrate} kbps`,
+    };
+  }
+  if (copyRuntimeFailed) {
+    return { copy: false, reason: 'a copia falhou numa ligacao anterior' };
+  }
+  const probe = await testRemux();
+  if (!probe.ok) {
+    return { copy: false, reason: `o teste do remux falhou: ${probe.error}` };
+  }
+  return { copy: true, reason: '' };
+}
+
 function buildLiveArgs(
   key: string,
   profile: EncoderProfile,
   codec: string,
   hwDecode: boolean,
+  copyVideo: boolean,
 ): string[] {
   const args = [
     '-hide_banner',
@@ -441,44 +612,70 @@ function buildLiveArgs(
     '-fflags',
     '+genpts',
     // Descodificacao do H.264 do painel na placa grafica (Windows). So entra
-    // quando o teste do d3d11va passou; os quadros seguem para o encoder.
-    ...(hwDecode ? ['-hwaccel', HW_DECODE] : []),
+    // na recodificacao e quando o teste do d3d11va passou.
+    ...(hwDecode && !copyVideo ? ['-hwaccel', HW_DECODE] : []),
     '-i',
     'pipe:0',
-    // O WebM tem base de tempo 1/1000. Sem uma taxa de saida explicita, o
-    // FFmpeg assume 1000 fps e repete imagens. A taxa do perfil resolve isso.
-    '-r',
-    String(profile.fps),
-    '-fps_mode',
-    'cfr',
-    '-max_muxing_queue_size',
-    '1024',
   ];
 
-  args.push(...buildVideoEncoderArgs(codec));
+  if (copyVideo) {
+    // Remux: o H.264 do painel segue tal e qual para o FLV. Nao ha
+    // descodificacao nem codificacao de video; so o audio passa a AAC.
+    args.push(
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-c:v',
+      'copy',
+      '-max_muxing_queue_size',
+      '1024',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '160k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+    );
+  } else {
+    // O WebM tem base de tempo 1/1000. Sem uma taxa de saida explicita, o
+    // FFmpeg assume 1000 fps e repete imagens. A taxa do perfil resolve isso.
+    args.push(
+      '-r',
+      String(profile.fps),
+      '-fps_mode',
+      'cfr',
+      '-max_muxing_queue_size',
+      '1024',
+    );
 
-  args.push(
-    '-b:v',
-    `${profile.bitrate}k`,
-    '-maxrate',
-    `${profile.bitrate}k`,
-    '-bufsize',
-    `${profile.bitrate * 2}k`,
-    // Com descodificacao por hardware os quadros chegam em NV12. Nao forcar
-    // yuv420p evita uma conversao por quadro; o encoder escolhe um formato
-    // que aceita e o H.264 sai sempre em 4:2:0.
-    ...(hwDecode ? [] : ['-pix_fmt', 'yuv420p']),
-    '-g',
-    String(profile.gop),
-    '-c:a',
-    'aac',
-    '-b:a',
-    '160k',
-    '-ar',
-    '48000',
-    '-ac',
-    '2',
-  );
+    args.push(...buildVideoEncoderArgs(codec));
+
+    args.push(
+      '-b:v',
+      `${profile.bitrate}k`,
+      '-maxrate',
+      `${profile.bitrate}k`,
+      '-bufsize',
+      `${profile.bitrate * 2}k`,
+      // Com descodificacao por hardware os quadros chegam em NV12. Nao forcar
+      // yuv420p evita uma conversao por quadro; o encoder escolhe um formato
+      // que aceita e o H.264 sai sempre em 4:2:0.
+      ...(hwDecode ? [] : ['-pix_fmt', 'yuv420p']),
+      '-g',
+      String(profile.gop),
+      '-c:a',
+      'aac',
+      '-b:a',
+      '160k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+    );
+  }
 
   // A live envia apenas ao Facebook. Nunca grava ficheiro local.
   args.push(
@@ -777,9 +974,21 @@ async function createAppServer(): Promise<void> {
       res.status(503).json({ ok: false, error: erro });
       return;
     }
-    // H.264 do painel: tenta descodificar com d3d11va (Windows). Se o teste
-    // ou uma ligacao anterior falharem, usa software sem parar a live.
-    const decode = await resolveDecode(String(req.query.panel || ''));
+    // Video: copia direta (remux) se o painel ja envia H.264 na resolucao e
+    // bitrate pedidos; senao recodifica. Se a copia falhar, volta a codificar.
+    const video = await resolveVideoMode(
+      String(req.query.panel || ''),
+      String(req.query.panel_w || ''),
+      String(req.query.panel_h || ''),
+      String(req.query.panel_kbps || ''),
+      profile,
+    );
+    // H.264 do painel: tenta descodificar com d3d11va (Windows) so quando ha
+    // recodificacao. Se o teste ou uma ligacao anterior falharem, usa software
+    // sem parar a live.
+    const decode = video.copy
+      ? { hw: false, name: 'copia', reason: 'video copiado sem descodificar' }
+      : await resolveDecode(String(req.query.panel || ''));
 
     res.status(200);
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -798,7 +1007,11 @@ async function createAppServer(): Promise<void> {
       fallback: escolhido.fallback,
       testMs: escolhido.testMs,
       resolution: resolutionKey || '720p 60fps (3500 kbps)',
-      // Descodificacao usada no H.264 que vem do painel.
+      // Modo do video: copy (remux, sem recodificar) ou reencode.
+      videoMode: video.copy ? 'copy' : 'reencode',
+      videoCopy: video.copy,
+      videoReason: video.reason,
+      // Descodificacao usada no H.264 que vem do painel (so na recodificacao).
       decode: decode.name,
       decodeHw: decode.hw,
       decodeReason: decode.reason,
@@ -807,7 +1020,7 @@ async function createAppServer(): Promise<void> {
     });
 
     // A live envia apenas ao Facebook. Nunca grava ficheiro local.
-    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, decode.hw), {
+    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, decode.hw, video.copy), {
       windowsHide: true,
     });
     diagnostico.ffmpegAt = Date.now();
@@ -846,6 +1059,7 @@ async function createAppServer(): Promise<void> {
     let stderrTudo = '';
     let hardwareFailed = false;
     let decodeFailed = false;
+    let copyFailed = false;
     // Guardado logo que aparece no stderr: o stderrTudo so guarda o fim.
     let decodeBroken = false;
     let finished = false;
@@ -888,6 +1102,12 @@ async function createAppServer(): Promise<void> {
         hwDecodeRuntimeFailed = true;
         decodeFailed = true;
       }
+      // Se a copia direta falhou, as ligacoes seguintes recodificam (como
+      // antes). A reconexao automatica ja pede outra ligacao.
+      if (video.copy && !ok && erroDeCopia(stderrTudo)) {
+        copyRuntimeFailed = true;
+        copyFailed = true;
+      }
       // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
       // O fps real e os frames repetidos tambem vao, para confirmar fluidez.
       send({
@@ -900,6 +1120,7 @@ async function createAppServer(): Promise<void> {
         outFrames: framesSaida,
         encoderFailed: hardwareFailed,
         decodeFailed,
+        copyFailed,
       });
       res.end();
     };
