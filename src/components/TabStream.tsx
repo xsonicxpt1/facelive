@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -39,10 +39,24 @@ import {
   formatAudioDiagnostic,
   formatLevelText,
 } from '../utils/streamHelpers';
-import { useLiveValue, type LiveDisplayStore } from '../hooks/liveDisplay';
+import type { LiveDisplayStore } from '../hooks/liveDisplay';
 
-// Medidores de audio. Cada um le o valor da loja e so volta a desenhar o
-// proprio bloco, em vez de toda a aba, a cada 200 ms.
+// Medidores de audio. Os valores mudam a cada 200 ms. Em vez de um estado
+// React (que voltava a desenhar 5 vezes por segundo), a loja chama estas
+// funcoes e o DOM do medidor e atualizado diretamente. O aspeto e as classes
+// ficam iguais.
+function classeMicBar(micMuted: boolean, micPeak: number | null, micSilentWarn: boolean): string {
+  return `h-full transition-all duration-100 ${
+    micMuted
+      ? 'bg-[#8a8a95]'
+      : micSilentWarn
+        ? 'bg-[#ffb02e]'
+        : micPeak === null
+          ? 'bg-[#8a8a95]'
+          : 'bg-[#38d17a]'
+  }`;
+}
+
 function MicMeterBar({
   liveDisplay,
   micMuted,
@@ -50,39 +64,65 @@ function MicMeterBar({
   liveDisplay: LiveDisplayStore;
   micMuted: boolean;
 }) {
-  const micPeak = useLiveValue(liveDisplay, (s) => s.micPeak);
-  const micSilentWarn = useLiveValue(liveDisplay, (s) => s.micSilentWarn);
-  const micBarPct = micMuted ? 0 : Math.round(audioLevelPercent(micPeak) * 100);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const inicial = liveDisplay.getSnapshot();
+  const pctInicial = micMuted ? 0 : Math.round(audioLevelPercent(inicial.micPeak) * 100);
+
+  useEffect(() => {
+    const draw = () => {
+      const el = barRef.current;
+      if (!el) return;
+      const s = liveDisplay.getSnapshot();
+      const pct = micMuted ? 0 : Math.round(audioLevelPercent(s.micPeak) * 100);
+      el.style.width = `${pct}%`;
+      el.className = classeMicBar(micMuted, s.micPeak, s.micSilentWarn);
+    };
+    draw();
+    return liveDisplay.subscribe(draw);
+  }, [liveDisplay, micMuted]);
+
   return (
     <div
-      className={`h-full transition-all duration-100 ${
-        micMuted
-          ? 'bg-[#8a8a95]'
-          : micSilentWarn
-            ? 'bg-[#ffb02e]'
-            : micPeak === null
-              ? 'bg-[#8a8a95]'
-              : 'bg-[#38d17a]'
-      }`}
-      style={{ width: `${micBarPct}%` }}
+      ref={barRef}
+      className={classeMicBar(micMuted, inicial.micPeak, inicial.micSilentWarn)}
+      style={{ width: `${pctInicial}%` }}
     />
   );
 }
 
+function classeGameBar(gamePeak: number | null, gameSilentWarn: boolean): string {
+  return `h-full transition-all duration-100 ${
+    gameSilentWarn
+      ? 'bg-[#ffb02e]'
+      : gamePeak === null
+        ? 'bg-[#8a8a95]'
+        : 'bg-[#38d17a]'
+  }`;
+}
+
 function GameMeterBar({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
-  const gamePeak = useLiveValue(liveDisplay, (s) => s.gamePeak);
-  const gameSilentWarn = useLiveValue(liveDisplay, (s) => s.gameSilentWarn);
-  const gameBarPct = Math.round(audioLevelPercent(gamePeak) * 100);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const inicial = liveDisplay.getSnapshot();
+  const pctInicial = Math.round(audioLevelPercent(inicial.gamePeak) * 100);
+
+  useEffect(() => {
+    const draw = () => {
+      const el = barRef.current;
+      if (!el) return;
+      const s = liveDisplay.getSnapshot();
+      const pct = Math.round(audioLevelPercent(s.gamePeak) * 100);
+      el.style.width = `${pct}%`;
+      el.className = classeGameBar(s.gamePeak, s.gameSilentWarn);
+    };
+    draw();
+    return liveDisplay.subscribe(draw);
+  }, [liveDisplay]);
+
   return (
     <div
-      className={`h-full transition-all duration-100 ${
-        gameSilentWarn
-          ? 'bg-[#ffb02e]'
-          : gamePeak === null
-            ? 'bg-[#8a8a95]'
-            : 'bg-[#38d17a]'
-      }`}
-      style={{ width: `${gameBarPct}%` }}
+      ref={barRef}
+      className={classeGameBar(inicial.gamePeak, inicial.gameSilentWarn)}
+      style={{ width: `${pctInicial}%` }}
     />
   );
 }
@@ -94,29 +134,67 @@ function MicLevelText({
   liveDisplay: LiveDisplayStore;
   micMuted: boolean;
 }) {
-  const micPeak = useLiveValue(liveDisplay, (s) => s.micPeak);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const inicial = liveDisplay.getSnapshot();
+
+  useEffect(() => {
+    const draw = () => {
+      const el = textRef.current;
+      if (!el) return;
+      const s = liveDisplay.getSnapshot();
+      el.textContent = micMuted ? 'MUDO' : formatLevelText(s.micPeak);
+    };
+    draw();
+    return liveDisplay.subscribe(draw);
+  }, [liveDisplay, micMuted]);
+
   return (
-    <div className={micMuted ? 'text-[#ff5a5a] font-semibold' : 'text-[#9a9aa5]'}>
-      {micMuted ? 'MUDO' : formatLevelText(micPeak)}
+    <div ref={textRef} className={micMuted ? 'text-[#ff5a5a] font-semibold' : 'text-[#9a9aa5]'}>
+      {micMuted ? 'MUDO' : formatLevelText(inicial.micPeak)}
     </div>
   );
 }
 
 function GameLevelText({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
-  const gamePeak = useLiveValue(liveDisplay, (s) => s.gamePeak);
-  return <div className="text-[#9a9aa5]">{formatLevelText(gamePeak)}</div>;
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const inicial = liveDisplay.getSnapshot();
+
+  useEffect(() => {
+    const draw = () => {
+      const el = textRef.current;
+      if (!el) return;
+      el.textContent = formatLevelText(liveDisplay.getSnapshot().gamePeak);
+    };
+    draw();
+    return liveDisplay.subscribe(draw);
+  }, [liveDisplay]);
+
+  return (
+    <div ref={textRef} className="text-[#9a9aa5]">
+      {formatLevelText(inicial.gamePeak)}
+    </div>
+  );
 }
 
 function SilenceWarnings({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
-  const micSilentWarn = useLiveValue(liveDisplay, (s) => s.micSilentWarn);
-  const gameSilentWarn = useLiveValue(liveDisplay, (s) => s.gameSilentWarn);
-  const silenceWarnings: string[] = [];
-  if (micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
-  if (gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
-  if (silenceWarnings.length === 0) return null;
-  return (
-    <p className="text-[11px] text-[#ffb02e] font-medium">{silenceWarnings.join('    ')}</p>
-  );
+  const warnRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    const draw = () => {
+      const el = warnRef.current;
+      if (!el) return;
+      const s = liveDisplay.getSnapshot();
+      const silenceWarnings: string[] = [];
+      if (s.micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
+      if (s.gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
+      el.textContent = silenceWarnings.join('    ');
+      el.classList.toggle('hidden', silenceWarnings.length === 0);
+    };
+    draw();
+    return liveDisplay.subscribe(draw);
+  }, [liveDisplay]);
+
+  return <p ref={warnRef} className="hidden text-[11px] text-[#ffb02e] font-medium" />;
 }
 
 interface TabStreamProps {
