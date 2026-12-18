@@ -43,12 +43,21 @@ export interface UpdateTokenSaveResult {
 }
 
 export interface UpdateEvent {
-  kind: 'available' | 'downloaded';
+  kind: 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
   version: string;
+  message?: string;
+}
+
+export interface UpdateNowResult {
+  ok: boolean;
+  status?: 'downloading' | 'installing';
+  version?: string;
+  error?: string;
 }
 
 export interface UpdatesApi {
   check: () => Promise<UpdateCheckResult>;
+  updateNow: () => Promise<UpdateNowResult>;
   tokenStatus: () => Promise<UpdateTokenStatus>;
   setToken: (token: string) => Promise<UpdateTokenSaveResult>;
   setActive: (ativa: boolean) => Promise<boolean>;

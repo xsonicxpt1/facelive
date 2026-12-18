@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { APP_VERSION, type AppTab, type StreamRunState } from '../types/streamer';
 import { formatDuration, formatStreamStats } from '../utils/streamHelpers';
 import { useLiveValue, type LiveDisplayStore } from '../hooks/liveDisplay';
@@ -10,6 +10,9 @@ interface HeaderBarProps {
   onSelectTab: (tab: AppTab) => void;
   checkingUpdates: boolean;
   onCheckUpdates: () => void;
+  updateVersion: string;
+  updateState: 'idle' | 'available' | 'downloading' | 'downloaded' | 'installing';
+  onUpdateNow: () => void;
 }
 
 const RELEASE_URL = 'https://github.com/xsonicxpt1/facelive/releases/tag/portable';
@@ -57,8 +60,23 @@ export function HeaderBar({
   onSelectTab,
   checkingUpdates,
   onCheckUpdates,
+  updateVersion,
+  updateState,
+  onUpdateNow,
 }: HeaderBarProps) {
   const isRunning = runState !== 'stopped';
+  const updateLabel =
+    updateState === 'available'
+      ? `Atualizar para v${updateVersion}`
+      : updateState === 'downloading'
+        ? 'A descarregar...'
+        : updateState === 'downloaded'
+          ? `Instalar v${updateVersion}`
+          : updateState === 'installing'
+            ? 'A instalar...'
+            : '';
+  const updateDisabled =
+    isRunning || updateState === 'downloading' || updateState === 'installing';
 
   let badgeText = '● PARADO';
   let badgeColor = 'text-[#ff5a5a]';
@@ -97,6 +115,22 @@ export function HeaderBar({
             <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
             {checkingUpdates ? 'A verificar...' : 'Verificar atualizacoes'}
           </button>
+          {updateState !== 'idle' && (
+            <button
+              type="button"
+              onClick={onUpdateNow}
+              disabled={updateDisabled}
+              title={
+                isRunning
+                  ? 'Pare a live ou gravacao para atualizar'
+                  : 'Descarrega a versao nova e instala sozinha'
+              }
+              className="text-xs font-semibold text-white bg-[#1f9d55] hover:bg-[#25b463] border border-white/10 rounded-md px-2.5 py-1.5 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {updateLabel}
+            </button>
+          )}
           <a
             href={RELEASE_URL}
             target="_blank"

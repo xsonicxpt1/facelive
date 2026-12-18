@@ -39,6 +39,10 @@ export default function App() {
   const [envProblems, setEnvProblems] = useState<string[]>([]);
   const [toastText, setToastText] = useState('');
   const [uploadTesting, setUploadTesting] = useState(false);
+  const [updateVersion, setUpdateVersion] = useState('');
+  const [updateState, setUpdateState] = useState<
+    'idle' | 'available' | 'downloading' | 'downloaded' | 'installing'
+  >('idle');
 
   const configRef = useRef<StreamerConfig>(config);
   const toastTextRef = useRef('');
@@ -86,8 +90,14 @@ export default function App() {
     try {
       const resultado = await window.updates.check();
       if (resultado.status === 'available') {
+        setUpdateVersion(resultado.version || '');
+        setUpdateState((estado) =>
+          estado === 'downloading' || estado === 'downloaded' || estado === 'installing'
+            ? estado
+            : 'available',
+        );
         // A linha vem do aviso do processo principal, para nao sair duas vezes.
-        setFooterText(`Versao nova ${resultado.version} a descarregar.`);
+        setFooterText(`Versao nova ${resultado.version} disponivel. Clique em Atualizar.`);
       } else if (resultado.status === 'current') {
         appendLog(
           `[UPDATE] Ja tem a versao mais recente (${resultado.version || APP_VERSION}).`,
@@ -114,15 +124,32 @@ export default function App() {
     if (!api?.onEvent) return;
     return api.onEvent((evento) => {
       if (evento.kind === 'available') {
+        setUpdateVersion(evento.version || '');
+        setUpdateState((estado) =>
+          estado === 'downloading' || estado === 'downloaded' || estado === 'installing'
+            ? estado
+            : 'available',
+        );
         appendLog(
-          `[UPDATE] Versao nova disponivel: ${evento.version}. A descarregar em segundo plano.`,
+          `[UPDATE] Versao nova disponivel: ${evento.version}. Clique em Atualizar para instalar.`,
           'info',
         );
+      } else if (evento.kind === 'downloading') {
+        setUpdateState('downloading');
+        appendLog(`[UPDATE] A descarregar a versao ${evento.version}...`, 'info');
       } else if (evento.kind === 'downloaded') {
+        setUpdateState('downloaded');
+        appendLog(`[UPDATE] Versao ${evento.version} descarregada.`, 'info');
+      } else if (evento.kind === 'installing') {
+        setUpdateState('installing');
         appendLog(
-          `[UPDATE] Versao ${evento.version} pronta. Instala ao fechar a app.`,
-          'warning',
+          `[UPDATE] A instalar a versao ${evento.version}. A app fecha e volta a abrir sozinha.`,
+          'info',
         );
+        setFooterText(`A instalar a versao ${evento.version}...`);
+      } else if (evento.kind === 'error') {
+        setUpdateState('available');
+        appendLog(`[UPDATE] Falha ao descarregar: ${evento.message || 'erro desconhecido'}`, 'error');
       }
     });
   }, [appendLog]);
@@ -445,6 +472,39 @@ export default function App() {
     })();
   }, [appendLog]);
 
+  // Botao Atualizar: descarrega a versao nova e deixa a app instalar sozinha.
+  const handleUpdateNow = useCallback(async () => {
+    if (!window.updates?.updateNow) {
+      appendLog('[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.', 'warning');
+      return;
+    }
+    if (engine.runState !== 'stopped') {
+      appendLog(
+        '[UPDATE] Ha uma live ou gravacao a decorrer. Pare primeiro para atualizar.',
+        'warning',
+      );
+      return;
+    }
+    try {
+      const r = await window.updates.updateNow();
+      if (!r?.ok) {
+        setUpdateState(updateVersion ? 'available' : 'idle');
+        const msg = r?.error || 'Nao foi possivel atualizar.';
+        appendLog(`[UPDATE] ${msg}`, 'warning');
+        setFooterText(msg);
+        return;
+      }
+      if (r.status === 'installing') setUpdateState('installing');
+      else if (r.status === 'downloading') setUpdateState('downloading');
+    } catch (err) {
+      setUpdateState(updateVersion ? 'available' : 'idle');
+      appendLog(
+        `[UPDATE] Falha ao atualizar: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
+  }, [appendLog, engine.runState, updateVersion]);
+
   const handleStartLive = useCallback(async () => {
     if (engine.runState !== 'stopped') return;
 
@@ -588,6 +648,9 @@ export default function App() {
         onSelectTab={setActiveTab}
         checkingUpdates={checkingUpdates}
         onCheckUpdates={() => void handleCheckUpdates()}
+        updateVersion={updateVersion}
+        updateState={updateState}
+        onUpdateNow={() => void handleUpdateNow()}
       />
 
       <main className="flex-1 mx-4 my-2 bg-[#17171d] border border-white/5 rounded-2xl p-4 sm:p-5 flex flex-col min-h-0">

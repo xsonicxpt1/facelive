@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('desktop', {
 // Verificacao de atualizacoes pedida pelo botao do cabecalho.
 contextBridge.exposeInMainWorld('updates', {
   check: () => ipcRenderer.invoke('fblive:check-updates'),
+  // Botao Atualizar: descarrega e instala sozinha.
+  updateNow: () => ipcRenderer.invoke('fblive:update-now'),
   tokenStatus: () => ipcRenderer.invoke('updates:get-token'),
   setToken: (token) => ipcRenderer.invoke('updates:set-token', String(token ?? '')),
   // Diz ao processo principal se ha live, para ele nao abrir janelas por cima.

@@ -298,6 +298,12 @@ function registerCaptureIpc() {
 }
 
 let autoUpdaterRef = null;
+// Janela principal, para enviar o estado da atualizacao ao painel.
+let janelaAtualizacoes = null;
+// Estado da atualizacao pedida pelo botao Atualizar.
+let atualizacaoDescarregada = false;
+let versaoDisponivel = '';
+let instalacaoPedidaPeloBotao = false;
 
 // Cresce enquanto o botao "Verificar atualizacoes" espera resposta. Nesse
 // caso e o painel que escreve a linha do resultado, com mais detalhe.
@@ -456,6 +462,64 @@ async function verificarAtualizacoesAgora() {
 
 ipcMain.handle('fblive:check-updates', () => verificarAtualizacoesAgora());
 
+function enviarEventoAtualizacao(tipo, versao, mensagem) {
+  if (!janelaAtualizacoes || janelaAtualizacoes.isDestroyed()) return;
+  janelaAtualizacoes.webContents.send('fblive:update-event', {
+    kind: tipo,
+    version: String(versao || ''),
+    ...(mensagem ? { message: String(mensagem) } : {}),
+  });
+}
+
+// Botao Atualizar: descarrega a versao nova e instala sozinha (a app fecha e
+// o instalador arranca). Com uma live ou gravacao a decorrer nao interrompe:
+// a atualizacao instala quando a app fechar.
+async function instalarAtualizacaoAgora() {
+  if (!app.isPackaged) {
+    return { ok: false, error: 'A atualizacao so funciona na app instalada.' };
+  }
+  const autoUpdater = autoUpdaterRef;
+  if (!autoUpdater) {
+    return { ok: false, error: 'O modulo de atualizacao nao arrancou.' };
+  }
+  if (liveAtiva) {
+    return {
+      ok: false,
+      error: 'Ha uma live ou gravacao a decorrer. Pare primeiro; a atualizacao instala quando a app fechar.',
+    };
+  }
+  if (atualizacaoDescarregada) {
+    logSoNaConsola('[UPDATE] A instalar a versao', versaoDisponivel || 'nova', '...');
+    enviarEventoAtualizacao('installing', versaoDisponivel);
+    setTimeout(() => {
+      try {
+        autoUpdater.quitAndInstall();
+      } catch (err) {
+        console.log('[UPDATE] Falha ao instalar:', err && err.message);
+      }
+    }, 600);
+    return { ok: true, status: 'installing', version: versaoDisponivel };
+  }
+  if (!versaoDisponivel) {
+    return { ok: false, error: 'Ainda nao ha versao nova. Clique em Verificar atualizacoes.' };
+  }
+  instalacaoPedidaPeloBotao = true;
+  logSoNaConsola('[UPDATE] A descarregar a versao', versaoDisponivel, '...');
+  enviarEventoAtualizacao('downloading', versaoDisponivel);
+  autoUpdater.downloadUpdate().catch((err) => {
+    const detalhe = String((err && err.message) || 'falha desconhecida');
+    const mensagem = mensagemErroAtualizacao(detalhe);
+    logSoNaConsola('[UPDATE] Falha ao descarregar:', mensagem);
+    if (instalacaoPedidaPeloBotao) {
+      instalacaoPedidaPeloBotao = false;
+      enviarEventoAtualizacao('error', versaoDisponivel, mensagem);
+    }
+  });
+  return { ok: true, status: 'downloading', version: versaoDisponivel };
+}
+
+ipcMain.handle('fblive:update-now', () => instalarAtualizacaoAgora());
+
 // Atualizacao automatica pela release "portable" do GitHub. Verifica ao abrir
 // e a cada 6 horas, descarrega em segundo plano e instala ao fechar a app.
 function iniciarAtualizacoes(window) {
@@ -468,9 +532,12 @@ function iniciarAtualizacoes(window) {
     return;
   }
 
-  autoUpdater.autoDownload = true;
+  // O download so comeca quando o utilizador clica em Atualizar. A app
+  // instala sozinha quando o download acabar (se nao houver live a decorrer).
+  autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdaterRef = autoUpdater;
+  janelaAtualizacoes = window;
 
   // O feed publico funciona sem token. Se houver token guardado ou em
   // FB_UPDATE_TOKEN, o probe escolhe: publico usa feed publico; privado usa token.
@@ -508,14 +575,11 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.on('update-available', (info) => {
     const versao = info && info.version;
+    versaoDisponivel = String(versao || '');
+    atualizacaoDescarregada = false;
+    instalacaoPedidaPeloBotao = false;
     registarAviso('[UPDATE] Versao nova disponivel:', versao);
     enviarConsola('available', versao);
-    // Com uma live a decorrer nada aparece por cima da janela.
-    if (liveAtiva) return;
-    avisar(
-      'Versao nova',
-      `A versao ${versao} esta a ser descarregada. A app instala-a quando fechar.`,
-    );
   });
 
   autoUpdater.on('update-not-available', () => {
@@ -524,10 +588,30 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.on('update-downloaded', (info) => {
     const versao = info && info.version;
+    versaoDisponivel = String(versao || versaoDisponivel || '');
+    atualizacaoDescarregada = true;
     registarAviso('[UPDATE] Descarregada:', versao);
     enviarConsola('downloaded', versao);
     // A live manda: a instalacao fica para quando a app fechar.
-    if (liveAtiva) return;
+    if (liveAtiva) {
+      registarAviso('[UPDATE] A atualizacao instala quando a live terminar.');
+      instalacaoPedidaPeloBotao = false;
+      return;
+    }
+    // Pediu pelo botao Atualizar: instala sozinha, sem mais perguntas.
+    if (instalacaoPedidaPeloBotao) {
+      instalacaoPedidaPeloBotao = false;
+      logSoNaConsola('[UPDATE] A instalar a versao', versao, '...');
+      enviarEventoAtualizacao('installing', versao);
+      setTimeout(() => {
+        try {
+          autoUpdater.quitAndInstall();
+        } catch (err) {
+          console.log('[UPDATE] Falha ao instalar:', err && err.message);
+        }
+      }, 600);
+      return;
+    }
     if (!window || window.isDestroyed()) return;
     dialog
       .showMessageBox(window, {
@@ -549,10 +633,12 @@ function iniciarAtualizacoes(window) {
 
   autoUpdater.on('error', (err) => {
     const detalhe = String((err && err.message) || 'falha desconhecida');
-    registarSePedidoPeloPainel(
-      '[UPDATE] Falha ao verificar:',
-      mensagemErroAtualizacao(detalhe),
-    );
+    const mensagem = mensagemErroAtualizacao(detalhe);
+    registarSePedidoPeloPainel('[UPDATE] Falha ao verificar:', mensagem);
+    if (instalacaoPedidaPeloBotao) {
+      instalacaoPedidaPeloBotao = false;
+      enviarEventoAtualizacao('error', versaoDisponivel, mensagem);
+    }
   });
 
   const verificar = async () => {
