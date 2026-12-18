@@ -39,6 +39,85 @@ import {
   formatAudioDiagnostic,
   formatLevelText,
 } from '../utils/streamHelpers';
+import { useLiveValue, type LiveDisplayStore } from '../hooks/liveDisplay';
+
+// Medidores de audio. Cada um le o valor da loja e so volta a desenhar o
+// proprio bloco, em vez de toda a aba, a cada 200 ms.
+function MicMeterBar({
+  liveDisplay,
+  micMuted,
+}: {
+  liveDisplay: LiveDisplayStore;
+  micMuted: boolean;
+}) {
+  const micPeak = useLiveValue(liveDisplay, (s) => s.micPeak);
+  const micSilentWarn = useLiveValue(liveDisplay, (s) => s.micSilentWarn);
+  const micBarPct = micMuted ? 0 : Math.round(audioLevelPercent(micPeak) * 100);
+  return (
+    <div
+      className={`h-full transition-all duration-100 ${
+        micMuted
+          ? 'bg-[#8a8a95]'
+          : micSilentWarn
+            ? 'bg-[#ffb02e]'
+            : micPeak === null
+              ? 'bg-[#8a8a95]'
+              : 'bg-[#38d17a]'
+      }`}
+      style={{ width: `${micBarPct}%` }}
+    />
+  );
+}
+
+function GameMeterBar({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
+  const gamePeak = useLiveValue(liveDisplay, (s) => s.gamePeak);
+  const gameSilentWarn = useLiveValue(liveDisplay, (s) => s.gameSilentWarn);
+  const gameBarPct = Math.round(audioLevelPercent(gamePeak) * 100);
+  return (
+    <div
+      className={`h-full transition-all duration-100 ${
+        gameSilentWarn
+          ? 'bg-[#ffb02e]'
+          : gamePeak === null
+            ? 'bg-[#8a8a95]'
+            : 'bg-[#38d17a]'
+      }`}
+      style={{ width: `${gameBarPct}%` }}
+    />
+  );
+}
+
+function MicLevelText({
+  liveDisplay,
+  micMuted,
+}: {
+  liveDisplay: LiveDisplayStore;
+  micMuted: boolean;
+}) {
+  const micPeak = useLiveValue(liveDisplay, (s) => s.micPeak);
+  return (
+    <div className={micMuted ? 'text-[#ff5a5a] font-semibold' : 'text-[#9a9aa5]'}>
+      {micMuted ? 'MUDO' : formatLevelText(micPeak)}
+    </div>
+  );
+}
+
+function GameLevelText({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
+  const gamePeak = useLiveValue(liveDisplay, (s) => s.gamePeak);
+  return <div className="text-[#9a9aa5]">{formatLevelText(gamePeak)}</div>;
+}
+
+function SilenceWarnings({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
+  const micSilentWarn = useLiveValue(liveDisplay, (s) => s.micSilentWarn);
+  const gameSilentWarn = useLiveValue(liveDisplay, (s) => s.gameSilentWarn);
+  const silenceWarnings: string[] = [];
+  if (micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
+  if (gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
+  if (silenceWarnings.length === 0) return null;
+  return (
+    <p className="text-[11px] text-[#ffb02e] font-medium">{silenceWarnings.join('    ')}</p>
+  );
+}
 
 interface TabStreamProps {
   config: StreamerConfig;
@@ -66,10 +145,7 @@ interface TabStreamProps {
   onUploadTest: () => void;
   micMuted: boolean;
   onToggleMic: () => void;
-  micPeak: number | null;
-  gamePeak: number | null;
-  micSilentWarn: boolean;
-  gameSilentWarn: boolean;
+  liveDisplay: LiveDisplayStore;
   onVolumeChange: (channel: 'mic' | 'jogo', val: number) => void;
   onRunAudioDiagnostic: () => Promise<AudioDiagnostic>;
   webcamPhotoUrl: string | null;
@@ -109,10 +185,7 @@ export function TabStream({
   onUploadTest,
   micMuted,
   onToggleMic,
-  micPeak,
-  gamePeak,
-  micSilentWarn,
-  gameSilentWarn,
+  liveDisplay,
   onVolumeChange,
   onRunAudioDiagnostic,
   webcamPhotoUrl,
@@ -169,12 +242,6 @@ export function TabStream({
 
   const micPct = Math.round(config.mic_volume * 100);
   const gamePct = Math.round(config.game_volume * 100);
-  const micBarPct = micMuted ? 0 : Math.round(audioLevelPercent(micPeak) * 100);
-  const gameBarPct = Math.round(audioLevelPercent(gamePeak) * 100);
-
-  const silenceWarnings: string[] = [];
-  if (micSilentWarn) silenceWarnings.push('⚠ Microfone em silêncio');
-  if (gameSilentWarn) silenceWarnings.push('⚠ Áudio do jogo em silêncio');
 
   const facebookStatusColor =
     facebookStatusLabel === 'Em direto'
@@ -993,18 +1060,7 @@ export function TabStream({
               <span className="text-xs text-[#d5d5dd]">Microfone</span>
               <div className="space-y-1">
                 <div className="h-2 w-full bg-[#24242e] rounded-full overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-100 ${
-                      micMuted
-                        ? 'bg-[#8a8a95]'
-                        : micSilentWarn
-                          ? 'bg-[#ffb02e]'
-                          : micPeak === null
-                            ? 'bg-[#8a8a95]'
-                            : 'bg-[#38d17a]'
-                    }`}
-                    style={{ width: `${micBarPct}%` }}
-                  />
+                  <MicMeterBar liveDisplay={liveDisplay} micMuted={micMuted} />
                 </div>
                 <input
                   type="range"
@@ -1022,9 +1078,7 @@ export function TabStream({
               </div>
               <div className="text-[10px] text-right text-[#d5d5dd] leading-tight tabular-nums">
                 <div>{micPct}%</div>
-                <div className={micMuted ? 'text-[#ff5a5a] font-semibold' : 'text-[#9a9aa5]'}>
-                  {micMuted ? 'MUDO' : formatLevelText(micPeak)}
-                </div>
+                <MicLevelText liveDisplay={liveDisplay} micMuted={micMuted} />
               </div>
             </div>
 
@@ -1032,16 +1086,7 @@ export function TabStream({
               <span className="text-xs text-[#d5d5dd]">Jogo / sistema</span>
               <div className="space-y-1">
                 <div className="h-2 w-full bg-[#24242e] rounded-full overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-100 ${
-                      gameSilentWarn
-                        ? 'bg-[#ffb02e]'
-                        : gamePeak === null
-                          ? 'bg-[#8a8a95]'
-                          : 'bg-[#38d17a]'
-                    }`}
-                    style={{ width: `${gameBarPct}%` }}
-                  />
+                  <GameMeterBar liveDisplay={liveDisplay} />
                 </div>
                 <input
                   type="range"
@@ -1059,15 +1104,11 @@ export function TabStream({
               </div>
               <div className="text-[10px] text-right text-[#d5d5dd] leading-tight tabular-nums">
                 <div>{gamePct}%</div>
-                <div className="text-[#9a9aa5]">{formatLevelText(gamePeak)}</div>
+                <GameLevelText liveDisplay={liveDisplay} />
               </div>
             </div>
 
-            {silenceWarnings.length > 0 && (
-              <p className="text-[11px] text-[#ffb02e] font-medium">
-                {silenceWarnings.join('    ')}
-              </p>
-            )}
+            <SilenceWarnings liveDisplay={liveDisplay} />
           </div>
 
           {/* Diagnóstico de áudio */}

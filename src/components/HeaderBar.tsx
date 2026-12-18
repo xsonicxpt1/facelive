@@ -1,11 +1,11 @@
 import { ExternalLink, RefreshCw } from 'lucide-react';
-import { APP_VERSION, type AppTab, type StreamRunState, type StreamStats } from '../types/streamer';
+import { APP_VERSION, type AppTab, type StreamRunState } from '../types/streamer';
 import { formatDuration, formatStreamStats } from '../utils/streamHelpers';
+import { useLiveValue, type LiveDisplayStore } from '../hooks/liveDisplay';
 
 interface HeaderBarProps {
   runState: StreamRunState;
-  elapsedSeconds: number;
-  stats: StreamStats | null;
+  liveDisplay: LiveDisplayStore;
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
   checkingUpdates: boolean;
@@ -21,19 +21,44 @@ const TABS: Array<{ id: AppTab; label: string }> = [
   { id: 'console', label: 'Consola/Logs' },
 ];
 
+// Estatisticas (fps, kbps, velocidade): le da loja e so redesenha quando
+// os valores mudam (1 vez por segundo).
+function HeaderStats({ liveDisplay }: { liveDisplay: LiveDisplayStore }) {
+  const stats = useLiveValue(liveDisplay, (s) => s.stats);
+  const { text, overloaded } = formatStreamStats(stats);
+  return (
+    <span className={`text-xs font-medium ${overloaded ? 'text-[#ffb02e]' : 'text-[#8a8a95]'}`}>
+      {text || 'a medir...'}
+    </span>
+  );
+}
+
+// Relogio da live: componente proprio para o tique de 1 s nao voltar a
+// desenhar o cabecalho nem o resto da janela.
+function HeaderClock({
+  liveDisplay,
+  running,
+}: {
+  liveDisplay: LiveDisplayStore;
+  running: boolean;
+}) {
+  const elapsedSeconds = useLiveValue(liveDisplay, (s) => s.elapsedSeconds);
+  return (
+    <span className="text-sm font-mono text-[#8a8a95] tabular-nums">
+      {running ? formatDuration(elapsedSeconds) : '00:00:00'}
+    </span>
+  );
+}
+
 export function HeaderBar({
   runState,
-  elapsedSeconds,
-  stats,
+  liveDisplay,
   activeTab,
   onSelectTab,
   checkingUpdates,
   onCheckUpdates,
 }: HeaderBarProps) {
   const isRunning = runState !== 'stopped';
-  const { text: statsText, overloaded } = isRunning
-    ? formatStreamStats(stats)
-    : { text: '', overloaded: false };
 
   let badgeText = '● PARADO';
   let badgeColor = 'text-[#ff5a5a]';
@@ -82,16 +107,8 @@ export function HeaderBar({
             <ExternalLink className="w-3.5 h-3.5" />
             Ver release
           </a>
-          {isRunning && (
-            <span
-              className={`text-xs font-medium ${overloaded ? 'text-[#ffb02e]' : 'text-[#8a8a95]'}`}
-            >
-              {statsText || 'a medir...'}
-            </span>
-          )}
-          <span className="text-sm font-mono text-[#8a8a95] tabular-nums">
-            {isRunning ? formatDuration(elapsedSeconds) : '00:00:00'}
-          </span>
+          {isRunning && <HeaderStats liveDisplay={liveDisplay} />}
+          <HeaderClock liveDisplay={liveDisplay} running={isRunning} />
           <span className={`text-sm font-bold ${badgeColor}`}>{badgeText}</span>
         </div>
       </div>

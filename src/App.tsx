@@ -583,8 +583,7 @@ export default function App() {
 
       <HeaderBar
         runState={engine.runState}
-        elapsedSeconds={engine.elapsedSeconds}
-        stats={engine.stats}
+        liveDisplay={engine.liveDisplay}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         checkingUpdates={checkingUpdates}
@@ -619,10 +618,7 @@ export default function App() {
             onUploadTest={() => void handleUploadTest()}
             micMuted={engine.micMuted}
             onToggleMic={engine.toggleMicMute}
-            micPeak={engine.micPeak}
-            gamePeak={engine.gamePeak}
-            micSilentWarn={engine.micSilentWarn}
-            gameSilentWarn={engine.gameSilentWarn}
+            liveDisplay={engine.liveDisplay}
             onVolumeChange={engine.setMixerVolume}
             onRunAudioDiagnostic={engine.runAudioDiagnostic}
             webcamPhotoUrl={engine.webcamPhotoUrl}

@@ -13,13 +13,13 @@ import {
   type MediaDeviceOption,
   type ResolutionProfile,
   type StreamRunState,
-  type StreamStats,
   type StreamerConfig,
 } from '../types/streamer';
 import type { DesktopSource } from '../types/desktop';
 import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
 import { drawOverlayPresets } from '../utils/overlayPresets';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
+import { createLiveDisplayStore, type LiveDisplayStore } from './liveDisplay';
 
 interface SourceChoice {
   id: string;
@@ -717,16 +717,18 @@ export function useStreamEngine({
   const [sourcePickerWithAudio, setSourcePickerWithAudio] = useState(true);
   const [desktopSources, setDesktopSources] = useState<DesktopSource[]>([]);
   const [micMuted, setMicMuted] = useState(false);
-  const [micPeak, setMicPeak] = useState<number | null>(null);
-  const [gamePeak, setGamePeak] = useState<number | null>(null);
-  const [micSilentWarn, setMicSilentWarn] = useState(false);
-  const [gameSilentWarn, setGameSilentWarn] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [stats, setStats] = useState<StreamStats | null>(null);
   const [webcamPhotoUrl, setWebcamPhotoUrl] = useState<string | null>(null);
   const [encoderInUse, setEncoderInUse] = useState<string>('');
   const [azmqServerOk, setAzmqServerOk] = useState<boolean | null>(null);
   const [ffmpegServerOk, setFfmpegServerOk] = useState<boolean>(false);
+
+  // Medidores (200 ms) e relogio/estatisticas (1 s) fora do estado do React:
+  // so os componentes pequenos que os mostram voltam a desenhar.
+  const liveDisplayRef = useRef<LiveDisplayStore | null>(null);
+  if (!liveDisplayRef.current) {
+    liveDisplayRef.current = createLiveDisplayStore();
+  }
+  const liveDisplay = liveDisplayRef.current;
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const compositorCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2132,14 +2134,13 @@ export function useStreamEngine({
         startedAtRef.current = Date.now();
         framesDrawnRef.current = 0;
         statsWindowStartRef.current = Date.now();
-        setElapsedSeconds(0);
+        liveDisplay.set({ elapsedSeconds: 0 });
         if (fileMode) {
           setEncoderInUse('WebM/VP9 (Navegador)');
         }
         watchMicRef.current.reset();
         watchGameRef.current.reset();
-        setMicSilentWarn(false);
-        setGameSilentWarn(false);
+        liveDisplay.set({ micSilentWarn: false, gameSilentWarn: false });
 
         if (fileMode) {
           setRunState('recording');
@@ -2343,11 +2344,9 @@ export function useStreamEngine({
     liveConnectionsRef.current = [];
     recordedChunksRef.current = [];
     setRunState('stopped');
-    setElapsedSeconds(0);
-    setStats(null);
+    liveDisplay.set({ elapsedSeconds: 0, stats: null });
     setEncoderInUse('');
-    setMicSilentWarn(false);
-    setGameSilentWarn(false);
+    liveDisplay.set({ micSilentWarn: false, gameSilentWarn: false });
     watchMicRef.current.reset();
     watchGameRef.current.reset();
     setBusy(false);
@@ -2371,7 +2370,7 @@ export function useStreamEngine({
     micMutedRef.current = next;
     setMicMuted(next);
     watchMicRef.current.reset();
-    setMicSilentWarn(false);
+    liveDisplay.set({ micSilentWarn: false });
 
     if (micStreamRef.current) {
       micStreamRef.current.getAudioTracks().forEach((t) => {
@@ -2575,47 +2574,49 @@ export function useStreamEngine({
       if (pMic !== null) pMic = Math.min(1, pMic * clampGain(cfg.mic_volume));
       if (pGame !== null) pGame = Math.min(1, pGame * clampGain(cfg.game_volume));
 
-      setMicPeak(micMutedRef.current ? 0 : pMic);
-      setGamePeak(pGame);
+      liveDisplay.set({
+        micPeak: micMutedRef.current ? 0 : pMic,
+        gamePeak: pGame,
+      });
 
       const isLive = runStateRef.current === 'live';
       const nowSec = Date.now() / 1000;
 
       if (micMutedRef.current || !isLive || cfg.mic_volume <= 0.001) {
         watchMicRef.current.reset();
-        setMicSilentWarn(false);
+        liveDisplay.set({ micSilentWarn: false });
       } else if (watchMicRef.current.update(pMic, nowSec)) {
-        setMicSilentWarn(true);
+        liveDisplay.set({ micSilentWarn: true });
         onLog('[AUDIO] Microfone em silêncio durante a live. Verifique o mute e o cabo.', 'warning');
         onFooter('⚠ Microfone em silêncio durante a live. Verifique o mute e o cabo.');
       } else {
-        setMicSilentWarn(watchMicRef.current.isSilent);
+        liveDisplay.set({ micSilentWarn: watchMicRef.current.isSilent });
       }
 
       if (!isLive || cfg.game_volume <= 0.001) {
         watchGameRef.current.reset();
-        setGameSilentWarn(false);
+        liveDisplay.set({ gameSilentWarn: false });
       } else if (watchGameRef.current.update(pGame, nowSec)) {
-        setGameSilentWarn(true);
+        liveDisplay.set({ gameSilentWarn: true });
         onLog(
           '[AUDIO] Áudio do jogo em silêncio durante a live. Verifique o dispositivo e o volume.',
           'warning',
         );
         onFooter('⚠ Áudio do jogo em silêncio durante a live. Verifique o dispositivo e o volume.');
       } else {
-        setGameSilentWarn(watchGameRef.current.isSilent);
+        liveDisplay.set({ gameSilentWarn: watchGameRef.current.isSilent });
       }
     }, 200);
 
     return () => window.clearInterval(timer);
-  }, [getConfig, onFooter, onLog]);
+  }, [getConfig, liveDisplay, onFooter, onLog]);
 
   // Live timer and stream stats ticker (every 1s)
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (runStateRef.current === 'stopped') return;
       const now = Date.now();
-      setElapsedSeconds((now - startedAtRef.current) / 1000);
+      liveDisplay.set({ elapsedSeconds: (now - startedAtRef.current) / 1000 });
 
       const dtSec = Math.max(0.5, (now - statsWindowStartRef.current) / 1000);
       const cfg = getConfig();
@@ -2653,11 +2654,13 @@ export function useStreamEngine({
       soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - framesDrawnRef.current);
       soma.seconds += dtSec;
 
-      setStats({
-        fps: actualFps,
-        bitrateKbps: actualKbps > 0 ? actualKbps : profile.bitrate,
-        speed,
-        droppedFrames: 0,
+      liveDisplay.set({
+        stats: {
+          fps: actualFps,
+          bitrateKbps: actualKbps > 0 ? actualKbps : profile.bitrate,
+          speed,
+          droppedFrames: 0,
+        },
       });
 
       framesDrawnRef.current = 0;
@@ -2666,7 +2669,7 @@ export function useStreamEngine({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [getConfig, onFooter, onLog]);
+  }, [getConfig, liveDisplay, onFooter, onLog]);
 
   useEffect(() => {
     return () => {
@@ -2813,13 +2816,8 @@ export function useStreamEngine({
     confirmSourcePicker,
     cancelSourcePicker,
     micMuted,
-    micPeak,
-    gamePeak,
+    liveDisplay,
     runAudioDiagnostic,
-    micSilentWarn,
-    gameSilentWarn,
-    elapsedSeconds,
-    stats,
     webcamPhotoUrl,
     encoderInUse,
     azmqServerOk,
