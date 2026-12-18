@@ -18,7 +18,7 @@ import {
 } from '../types/streamer';
 import type { DesktopSource } from '../types/desktop';
 import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
-import { drawOverlayPreset } from '../utils/overlayPresets';
+import { drawOverlayPresets } from '../utils/overlayPresets';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
 
 interface SourceChoice {
@@ -1240,17 +1240,13 @@ export function useStreamEngine({
     // 3b. Overlays da galeria (molduras, barras, relogio, cartoes).
     // Ficam por baixo do banner de alerta.
     const presets = Array.isArray(cfg.overlay_presets) ? cfg.overlay_presets : [];
-    for (const presetId of presets) {
-      try {
-        drawOverlayPreset(ctx, presetId, {
-          width: profile.width,
-          height: profile.height,
-          text: cfg.overlay_text || '',
-          color: cfg.overlay_color || '#2f6fed',
-        });
-      } catch {
-        // Um overlay com erro nao pode parar a composicao da cena.
-      }
+    if (presets.length > 0) {
+      drawOverlayPresets(ctx, presets, {
+        width: profile.width,
+        height: profile.height,
+        text: cfg.overlay_text || '',
+        color: cfg.overlay_color || '#2f6fed',
+      });
     }
 
     // 4. Alert Banner (wrapped cleanly inside canvas)

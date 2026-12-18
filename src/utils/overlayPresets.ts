@@ -84,6 +84,34 @@ function caixa(
   }
 }
 
+// Tamanho da letra ja ajustado, por texto, largura e tamanho base. O ciclo
+// de measureText so corre uma vez; os quadros seguintes reutilizam o valor.
+const fonteCache = new Map<string, number>();
+const FONTE_CACHE_MAX = 256;
+
+function fonteAjustada(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  fontPx: number,
+): number {
+  const key = `${fontPx}\u0000${maxWidth}\u0000${text}`;
+  const guardado = fonteCache.get(key);
+  if (guardado !== undefined) {
+    return guardado;
+  }
+  let size = fontPx;
+  ctx.font = `bold ${Math.round(size)}px Arial, system-ui, sans-serif`;
+  while (size > 10 && ctx.measureText(text).width > maxWidth) {
+    size -= 2;
+    ctx.font = `bold ${Math.round(size)}px Arial, system-ui, sans-serif`;
+  }
+  const final = Math.round(size);
+  if (fonteCache.size >= FONTE_CACHE_MAX) fonteCache.clear();
+  fonteCache.set(key, final);
+  return final;
+}
+
 // Texto de uma linha, encolhido se nao couber na largura pedida.
 function drawFitText(
   ctx: CanvasRenderingContext2D,
@@ -94,12 +122,8 @@ function drawFitText(
   fontPx: number,
   align: CanvasTextAlign = 'left',
 ): void {
-  let size = fontPx;
-  ctx.font = `bold ${Math.round(size)}px Arial, system-ui, sans-serif`;
-  while (size > 10 && ctx.measureText(text).width > maxWidth) {
-    size -= 2;
-    ctx.font = `bold ${Math.round(size)}px Arial, system-ui, sans-serif`;
-  }
+  const size = fonteAjustada(ctx, text, maxWidth, fontPx);
+  ctx.font = `bold ${size}px Arial, system-ui, sans-serif`;
   ctx.textAlign = align;
   ctx.textBaseline = 'middle';
   ctx.fillText(text, x, y, maxWidth);
@@ -324,4 +348,86 @@ export function drawOverlayPreset(
     }
   }
   ctx.restore();
+}
+
+// Overlays que mudam com o tempo (o relogio muda a cada minuto). Os outros
+// ficam fixos para um dado tamanho, texto e cor e vao para uma camada em
+// cache, desenhada uma vez. Assim brilho (shadowBlur), gradientes, scanlines
+// e texto deixam de ser redesenhados em cada quadro.
+const OVERLAY_DINAMICOS = new Set<OverlayPresetId>(['relogio']);
+const camadasCache = new Map<string, HTMLCanvasElement>();
+const CAMADAS_CACHE_MAX = 3;
+
+function obterCamada(
+  ids: readonly OverlayPresetId[],
+  opts: OverlayDrawOptions,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const cor = opts.color || '#2f6fed';
+  const key = `${opts.width}x${opts.height}\u0000${cor}\u0000${opts.text}\u0000${ids.join(',')}`;
+  const guardada = camadasCache.get(key);
+  if (guardada) return guardada;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = opts.width;
+  canvas.height = opts.height;
+  const c = canvas.getContext('2d');
+  if (!c) return null;
+  for (const id of ids) {
+    try {
+      drawOverlayPreset(c, id, opts);
+    } catch {
+      // Um overlay com erro nao pode parar os outros.
+    }
+  }
+  if (camadasCache.size >= CAMADAS_CACHE_MAX) {
+    const maisAntiga = camadasCache.keys().next().value;
+    if (maisAntiga !== undefined) camadasCache.delete(maisAntiga);
+  }
+  camadasCache.set(key, canvas);
+  return canvas;
+}
+
+// Desenha todos os overlays ligados pela ordem pedida. Os blocos seguidos de
+// overlays estaticos saem de uma camada em cache; os dinamicos sao desenhados
+// na hora. A ordem e o aspeto ficam iguais ao desenho direto.
+export function drawOverlayPresets(
+  ctx: CanvasRenderingContext2D,
+  ids: readonly OverlayPresetId[],
+  opts: OverlayDrawOptions,
+): void {
+  let inicio = 0;
+  while (inicio < ids.length) {
+    const dinamico = OVERLAY_DINAMICOS.has(ids[inicio]);
+    let fim = inicio + 1;
+    while (fim < ids.length && OVERLAY_DINAMICOS.has(ids[fim]) === dinamico) fim += 1;
+    const bloco = ids.slice(inicio, fim);
+    if (dinamico) {
+      for (const id of bloco) {
+        try {
+          drawOverlayPreset(ctx, id, opts);
+        } catch {
+          // Um overlay com erro nao pode parar a composicao da cena.
+        }
+      }
+    } else {
+      const camada = obterCamada(bloco, opts);
+      if (camada) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(camada, 0, 0);
+        ctx.restore();
+      } else {
+        for (const id of bloco) {
+          try {
+            drawOverlayPreset(ctx, id, opts);
+          } catch {
+            // Um overlay com erro nao pode parar a composicao da cena.
+          }
+        }
+      }
+    }
+    inicio = fim;
+  }
 }
