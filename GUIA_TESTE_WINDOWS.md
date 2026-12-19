@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.36 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.37 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.36** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.37** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -346,8 +346,8 @@ Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o 
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.36. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.36).`
+- `[UPDATE] Versao nova disponivel: 1.2.37. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.37).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -357,9 +357,9 @@ Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o 
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.36...`
-- `[UPDATE] Versao 1.2.36 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.36. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.37...`
+- `[UPDATE] Versao 1.2.37 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.37. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -450,14 +450,15 @@ O programa capta o som do **dispositivo de reprodução predefinido** do Windows
 
 ### Linhas [CAPTURA]
 
-Com **Incluir áudio do sistema** marcado, a app tenta ligar o loopback do ecrã mesmo quando a fonte já traz áudio. Depois de escolher a fonte, veja a Consola:
+Com **Incluir áudio do sistema** marcado, a app pede o áudio do sistema na mesma captura do ecrã. Se essa primeira captura vier sem áudio, a app faz uma segunda captura só para o loopback. Depois de escolher a fonte, veja a Consola:
 
-- `[CAPTURA] A fonte entregou N faixa(s) de audio.` — a fonte trouxe áudio. `N` é o número de faixas.
-- `[CAPTURA] A fonte nao entregou audio. A capturar o audio do sistema a parte...` — a fonte não trouxe áudio; a app vai tentar o loopback.
-- `[CAPTURA] Audio do sistema ligado em separado (<nome>).` — o loopback foi ligado e é essa a faixa usada no mixer. `<nome>` é o nome da faixa ou `loopback`.
-- `[CAPTURA] O Windows nao entregou audio do sistema. Verifique a saida de som e o modo exclusivo.` — o loopback falhou. Reveja os pontos 1 a 6.
+- `[CAPTURA] A fonte entregou N faixa(s) de audio.` — a captura trouxe áudio. `N` é o número de faixas.
+- `[CAPTURA] Audio do sistema ligado na mesma captura (<nome>).` — no Windows, o áudio do sistema veio na primeira captura e é essa a faixa usada no mixer. `<nome>` é o nome da faixa ou `loopback`.
+- `[CAPTURA] Usei o audio da propria fonte.` — no navegador, a captura trouxe áudio da própria fonte.
+- `[CAPTURA] A fonte nao entregou audio. A capturar o audio do sistema a parte...` — a primeira captura não trouxe áudio; a app vai tentar uma segunda captura só para o loopback.
+- `[CAPTURA] Audio do sistema ligado em separado (<nome>).` — a segunda captura trouxe o loopback e é essa a faixa usada no mixer. `<nome>` é o nome da faixa ou `loopback`.
+- `[CAPTURA] O Windows nao entregou audio do sistema. Verifique a saida de som e o modo exclusivo.` — a segunda captura também não trouxe áudio. Reveja os pontos 1 a 6.
 - `[CAPTURA] Nao foi possivel capturar o audio do sistema: <erro>` — mostra o erro do Windows.
-- `[CAPTURA] Usei o audio da propria fonte.` — o loopback separado falhou, mas a fonte tinha áudio.
 - `[CAPTURA] Ecra real: 1920x1080 a 30 fps (pedido 1280x720 a 60 fps).` — mostra o tamanho e os fps que a captura entrega mesmo, ao lado do que foi pedido no perfil. Se o tamanho real for maior do que o pedido, a captura vem acima da saída e cada quadro e encolhido na composição: compare com o CPU no `medir_cpu.ps1` (`App: GPU` e `App: renderer`).
 - `[WEBCAM] Captura real: 640x480 a 30 fps (pedido 640x360 a 30 fps).` — mostra o que a webcam entrega. A app pede 640x360 a 30 fps; muitas câmaras entregam 640x480 (4:3). Se aparecer 1280x720 ou 1920x1080, a câmara ignorou o pedido.
 

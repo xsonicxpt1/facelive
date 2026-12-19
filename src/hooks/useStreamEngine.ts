@@ -974,8 +974,9 @@ export function useStreamEngine({
     }
   }, []);
 
-  // O audio de uma janela pode vir vazio. Pede-se o loopback do ecra em
-  // separado e usa-se so a faixa de audio; o video fica vivo mas nao entra na cena.
+  // So se usa quando a primeira captura vem sem audio. Pede-se o loopback do
+  // ecra em separado e usa-se so a faixa de audio; o video fica vivo mas nao
+  // entra na cena.
   const captureSystemAudioStream = useCallback(async (): Promise<MediaStream | null> => {
     if (!window.desktop?.requestSystemAudio || !navigator.mediaDevices?.getDisplayMedia) {
       return null;
@@ -1605,22 +1606,33 @@ export function useStreamEngine({
         if (audio) {
           const ownAudio = displayStream.getAudioTracks();
           if (ownAudio.length > 0) {
+            // A primeira captura ja traz o audio do sistema (loopback no
+            // Windows). Usa-se esta faixa e nao se pede outra captura.
             onLog(`[CAPTURA] A fonte entregou ${ownAudio.length} faixa(s) de audio.`, 'info');
+            gameAudioStream = new MediaStream(ownAudio);
+            if (window.desktop) {
+              gameOrigin = 'loopback';
+              onLog(
+                `[CAPTURA] Audio do sistema ligado na mesma captura (${
+                  ownAudio[0].label || 'loopback'
+                }).`,
+                'info',
+              );
+            } else {
+              gameOrigin = 'fonte';
+              onLog('[CAPTURA] Usei o audio da propria fonte.', 'info');
+            }
           } else {
+            // So quando a primeira captura vem sem audio se pede uma segunda
+            // captura, so para o loopback do ecra.
             onLog(
               '[CAPTURA] A fonte nao entregou audio. A capturar o audio do sistema a parte...',
               'warning',
             );
-          }
-          // Pede sempre o loopback do ecra. Se falhar, usa o audio da fonte.
-          gameAudioStream = await captureSystemAudioStream();
-          if (gameAudioStream) {
-            gameOrigin = 'loopback';
-          }
-          if (!gameAudioStream && ownAudio.length > 0) {
-            gameAudioStream = new MediaStream(ownAudio);
-            gameOrigin = 'fonte';
-            onLog('[CAPTURA] Usei o audio da propria fonte.', 'info');
+            gameAudioStream = await captureSystemAudioStream();
+            if (gameAudioStream) {
+              gameOrigin = 'loopback';
+            }
           }
         }
         gameOriginRef.current = gameOrigin;
@@ -2785,7 +2797,14 @@ export function useStreamEngine({
         micStreamRef.current &&
           micStreamRef.current.getAudioTracks().some((t) => t.readyState === 'live'),
       );
-      const loopbackTrack = systemAudioStreamRef.current?.getAudioTracks()[0] ?? null;
+      // Com a captura unica, a faixa de loopback pode estar no proprio stream
+      // do ecra. A segunda captura so existe quando a primeira nao trouxe audio.
+      const loopbackTrack =
+        systemAudioStreamRef.current?.getAudioTracks()[0] ??
+        (gameOriginRef.current === 'loopback'
+          ? screenStreamRef.current?.getAudioTracks()[0]
+          : null) ??
+        null;
       const loopbackLabel = loopbackTrack ? loopbackTrack.label || 'faixa de loopback' : '';
       const screenLive = Boolean(
         screenStreamRef.current &&

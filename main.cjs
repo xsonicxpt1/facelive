@@ -289,8 +289,8 @@ function registerCaptureIpc() {
     return true;
   });
 
-  // Pede uma captura separada do audio do sistema. A imagem de uma janela
-  // pode nao trazer audio; o loopback do ecra traz o som do computador.
+  // Segunda captura, so quando a primeira vem sem audio. O loopback do ecra
+  // traz o som do computador sem entrar na cena.
   ipcMain.handle('desktop:system-audio', () => {
     pendingDisplaySource = { mode: 'system-audio' };
     return true;
@@ -674,7 +674,9 @@ async function start() {
   });
 
   // O painel escolhe a fonte antes de chamar getDisplayMedia. Aqui entrega-se
-  // essa fonte e, no Windows, o audio do sistema (loopback) quando pedido.
+  // essa fonte e, no Windows, o audio do sistema (loopback) na mesma captura
+  // quando pedido. A segunda captura (system-audio) so entra se a primeira
+  // vier sem audio.
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
     const pending = pendingDisplaySource;
     pendingDisplaySource = null;
