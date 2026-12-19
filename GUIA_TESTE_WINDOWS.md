@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.37 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.38 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.37** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.38** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -197,6 +197,8 @@ Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o r
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
+Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro. Os quadros continuam a sair para o codificador à taxa do perfil (30 ou 60 fps), por isso o envio e o resumo ficam iguais. Quando chega imagem nova do ecrã ou da webcam, a cena é composta outra vez. O banner de alerta, a contagem da cena de espera, o relógio do overlay e as mudanças de configuração também redesenham a cena.
+
 ### Níveis e volumes
 
 - **Microfone** e **Jogo / sistema** têm barras de nível e sliders de 0% a 150%.
@@ -338,16 +340,16 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 
 Acima de 5% a imagem pode ficar aos saltos. O aviso `More than 1000 frames duplicated` na consola é o FFmpeg a dizer que já repetiu mais de 1000 imagens para manter a taxa; veja a percentagem no resumo.
 
-Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o resumo só aparece depois de o FFmpeg fechar.
+Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só aparece depois de o FFmpeg fechar. Com a cena parada, o painel reenvia o último quadro em vez de o desenhar outra vez; o envio continua à taxa do perfil.
 
-**Quedas de imagem** contam os frames que a cena devia ter desenhado e não desenhou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
+**Quedas de imagem** contam os frames que a cena devia ter enviado e não enviou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
 
 **Atualizar.** Quando ha versao nova, aparece no cabecalho o botao **Atualizar para vX**. Ao clicar, a app descarrega a atualizacao e instala sozinha: fecha, instala e volta a abrir. O download so comeca com este clique.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.37. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.37).`
+- `[UPDATE] Versao nova disponivel: 1.2.38. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.38).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -357,9 +359,9 @@ Cada quadro desenhado na cena é entregue uma vez ao codificador do painel, e o 
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.37...`
-- `[UPDATE] Versao 1.2.37 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.37. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.38...`
+- `[UPDATE] Versao 1.2.38 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.38. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.

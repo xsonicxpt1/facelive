@@ -197,6 +197,70 @@ function desenharEspera(
   );
 }
 
+// Tempo maximo sem redesenhar a cena quando nada muda. E uma rede de
+// seguranca para mudancas que escapem a assinatura ou fontes sem contador:
+// no pior caso a cena e redesenhada 4 vezes por segundo, nunca 60.
+const REDRAW_SEGURANCA_MS = 250;
+
+type VideoComContador = HTMLVideoElement & {
+  requestVideoFrameCallback?: (callback: () => void) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
+};
+
+// Conta as imagens novas que um video recebe. requestVideoFrameCallback
+// dispara uma vez por imagem nova entregue ao compositor, mesmo com o video
+// fora do DOM (os videos da cena nao estao na pagina). Devolve a funcao que
+// para a contagem.
+function seguirImagensNovas(
+  video: HTMLVideoElement,
+  seq: React.MutableRefObject<number>,
+): () => void {
+  const v = video as VideoComContador;
+  if (typeof v.requestVideoFrameCallback !== 'function') {
+    return () => {};
+  }
+  let handle = 0;
+  let ativo = true;
+  const passo = () => {
+    if (!ativo) return;
+    seq.current += 1;
+    try {
+      handle = v.requestVideoFrameCallback!(passo);
+    } catch {
+      ativo = false;
+    }
+  };
+  try {
+    handle = v.requestVideoFrameCallback!(passo);
+  } catch {
+    ativo = false;
+  }
+  return () => {
+    ativo = false;
+    try {
+      v.cancelVideoFrameCallback?.(handle);
+    } catch {
+      // ignore
+    }
+  };
+}
+
+// Assinatura das imagens de um video: o contador de requestVideoFrameCallback
+// mais o total de imagens do video (totalVideoFrames + imagens largadas).
+// Fica igual enquanto a fonte nao entrega imagem nova.
+function assinaturaDeImagens(video: HTMLVideoElement, seq: number): string {
+  let total = '';
+  if (typeof video.getVideoPlaybackQuality === 'function') {
+    try {
+      const q = video.getVideoPlaybackQuality();
+      total = `${q.totalVideoFrames + q.droppedVideoFrames}`;
+    } catch {
+      total = '';
+    }
+  }
+  return `${seq}/${total}`;
+}
+
 // Descreve o que a captura entrega mesmo: '1920x1080 a 30 fps'. O tamanho vem
 // do video (frames reais); o fps vem das definicoes da faixa.
 function descreverCaptura(
@@ -772,6 +836,11 @@ export function useStreamEngine({
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const overlayImageRef = useRef<HTMLImageElement | null>(null);
   const overlayLoadedUrlRef = useRef<string>('');
+  // Versoes do overlay: sobem quando o URL muda e quando a imagem carrega ou
+  // falha. A assinatura da cena usa-as para redesenhar na hora certa.
+  const overlayUrlRef = useRef<string>('');
+  const overlayUrlVersionRef = useRef(0);
+  const overlayImageVersionRef = useRef(0);
 
   const screenStreamRef = useRef<MediaStream | null>(null);
   const sourcePickerResolveRef = useRef<((choice: SourceChoice | null) => void) | null>(null);
@@ -811,6 +880,14 @@ export function useStreamEngine({
   const captureTrackRef = useRef<CanvasCaptureMediaStreamTrack | null>(null);
   const startedAtRef = useRef<number>(0);
   const framesDrawnRef = useRef<number>(0);
+  // Contadores de imagens novas da fonte e da webcam (sobem quando chega
+  // imagem nova). A assinatura da cena usa-os para saltar o redesenho quando
+  // nada mudou; os quadros continuam a sair a 60 fps pelo requestFrame.
+  const screenFrameSeqRef = useRef(0);
+  const webcamFrameSeqRef = useRef(0);
+  const lastSceneKeyRef = useRef('');
+  const lastSceneDrawAtRef = useRef(0);
+  const pararContadoresRef = useRef<Array<() => void>>([]);
   const statsWindowStartRef = useRef<number>(0);
   // Cache das linhas do banner de alerta, para nao medir texto em cada frame.
   const alertLinesCacheRef = useRef<{ text: string; font: number; maxW: number; lines: string[] } | null>(
@@ -845,20 +922,28 @@ export function useStreamEngine({
 
   const ensureOverlayImageLoaded = useCallback((dataUrl: string) => {
     if (!dataUrl) {
-      overlayImageRef.current = null;
-      overlayLoadedUrlRef.current = '';
+      if (overlayImageRef.current || overlayLoadedUrlRef.current) {
+        overlayImageRef.current = null;
+        overlayLoadedUrlRef.current = '';
+        overlayImageVersionRef.current += 1;
+      }
       return;
     }
-    if (overlayLoadedUrlRef.current === dataUrl && overlayImageRef.current) {
+    // Ja carregada, a carregar ou com erro: nao repete o pedido no mesmo URL.
+    // Um URL novo (ou vazio) volta a tentar.
+    if (overlayLoadedUrlRef.current === dataUrl) {
       return;
     }
     overlayLoadedUrlRef.current = dataUrl;
+    overlayImageVersionRef.current += 1;
     const img = new Image();
     img.onload = () => {
       overlayImageRef.current = img;
+      overlayImageVersionRef.current += 1;
     };
     img.onerror = () => {
       overlayImageRef.current = null;
+      overlayImageVersionRef.current += 1;
     };
     img.src = dataUrl;
   }, []);
@@ -1118,13 +1203,17 @@ export function useStreamEngine({
     onEnvProblems(problems);
   }, [onEnvProblems, onLog]);
 
-  const getHiddenVideo = (ref: React.MutableRefObject<HTMLVideoElement | null>) => {
+  const getHiddenVideo = (
+    ref: React.MutableRefObject<HTMLVideoElement | null>,
+    imagensRef: React.MutableRefObject<number>,
+  ) => {
     if (!ref.current) {
       const v = document.createElement('video');
       v.muted = true;
       v.playsInline = true;
       v.autoplay = true;
       ref.current = v;
+      pararContadoresRef.current.push(seguirImagensNovas(v, imagensRef));
     }
     return ref.current;
   };
@@ -1139,6 +1228,23 @@ export function useStreamEngine({
     }
     return compositorCanvasRef.current;
   };
+
+  // Entrega ao MediaRecorder o quadro que esta no canvas e conta-o. Corre em
+  // todos os ticks, mesmo quando a cena nao e redesenhada: o envio continua a
+  // 60 fps, com o canvas a repetir a ultima cena.
+  const enviarQuadroAtual = useCallback(() => {
+    framesDrawnRef.current += 1;
+    // Captura explicita: uma imagem por cada composicao. Assim o
+    // MediaRecorder recebe exatamente os quadros que foram desenhados.
+    const track = captureTrackRef.current;
+    if (track) {
+      try {
+        track.requestFrame();
+      } catch {
+        // A faixa pode ja ter fechado.
+      }
+    }
+  }, []);
 
   const drawCompositorFrame = useCallback(() => {
     const cfg = getConfig();
@@ -1353,18 +1459,87 @@ export function useStreamEngine({
       }
     }
 
-    framesDrawnRef.current += 1;
-    // Captura explicita: uma imagem por cada composicao. Assim o
-    // MediaRecorder recebe exatamente os quadros que foram desenhados.
-    const track = captureTrackRef.current;
-    if (track) {
-      try {
-        track.requestFrame();
-      } catch {
-        // A faixa pode ja ter fechado.
-      }
+    enviarQuadroAtual();
+  }, [enviarQuadroAtual, ensureOverlayImageLoaded, getAlertText, getConfig]);
+
+  // Assinatura do que aparece na cena: imagens novas da fonte e da webcam,
+  // alerta, configuracao e o que muda com o tempo (contagem da espera e
+  // relogio do overlay). Se a assinatura ficar igual, o canvas ja tem a cena
+  // certa e nao vale a pena redesenhar.
+  const chaveDaCena = useCallback(() => {
+    const cfg = getConfig();
+    const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+    const partes: string[] = [
+      cfg.resolution || '',
+      `${profile.width}x${profile.height}`,
+      'texto',
+      cfg.overlay_text || '',
+      'cor',
+      cfg.overlay_color || '',
+      'alerta',
+      getAlertText().trim(),
+      cfg.alert_color || '',
+      cfg.alert_position || '',
+    ];
+
+    // O overlay pode ser uma imagem grande em data URL: compara-se a
+    // referencia e guarda-se so um numero de versao.
+    const overlayUrl = cfg.overlay_data_url || '';
+    if (overlayUrl !== overlayUrlRef.current) {
+      overlayUrlRef.current = overlayUrl;
+      overlayUrlVersionRef.current += 1;
     }
-  }, [ensureOverlayImageLoaded, getAlertText, getConfig]);
+    partes.push(
+      'imagem',
+      String(overlayUrlVersionRef.current),
+      String(overlayImageVersionRef.current),
+      cfg.overlay_enabled ? 'ligada' : 'desligada',
+      String(cfg.overlay_opacity ?? 1),
+      cfg.overlay_position || '',
+      String(cfg.overlay_scale || 0),
+      String(overlayImageRef.current?.naturalWidth || 0),
+      String(overlayImageRef.current?.naturalHeight || 0),
+    );
+
+    const screenVid = screenVideoRef.current;
+    if (screenVid && screenVid.readyState >= 2 && screenVid.videoWidth > 0) {
+      partes.push(
+        'ecra',
+        assinaturaDeImagens(screenVid, screenFrameSeqRef.current),
+        `${screenVid.videoWidth}x${screenVid.videoHeight}`,
+      );
+    } else if (cfg.waiting_enabled) {
+      // A contagem da cena de espera muda a cada segundo.
+      const restante =
+        waitingUntilRef.current > 0 ? Math.max(0, waitingUntilRef.current - Date.now()) : 0;
+      partes.push('espera', String(Math.ceil(restante / 1000)), (cfg.waiting_text || '').trim());
+    } else {
+      partes.push('sem-ecra');
+    }
+
+    const webcamVid = webcamVideoRef.current;
+    if (cfg.webcam_enabled && webcamVid && webcamVid.readyState >= 2 && webcamVid.videoWidth > 0) {
+      partes.push(
+        'webcam',
+        assinaturaDeImagens(webcamVid, webcamFrameSeqRef.current),
+        `${webcamVid.videoWidth}x${webcamVid.videoHeight}`,
+        String(cfg.webcam_scale || 0),
+        cfg.webcam_position || '',
+        cfg.webcam_rounded ? 'arredondada' : 'direita',
+        cfg.webcam_mirror ? 'espelhada' : 'normal',
+      );
+    } else {
+      partes.push('sem-webcam');
+    }
+
+    const presets = Array.isArray(cfg.overlay_presets) ? cfg.overlay_presets : [];
+    partes.push('presets', presets.join(','));
+    if (presets.includes('relogio')) {
+      // O relogio do overlay muda a cada minuto.
+      partes.push('relogio', String(Math.floor(Date.now() / 60000)));
+    }
+    return partes.join('\u0000');
+  }, [getAlertText, getConfig]);
 
   const stopCompositorLoop = useCallback(() => {
     if (compositorTimerRef.current !== null) {
@@ -1373,6 +1548,9 @@ export function useStreamEngine({
     }
     // Sem cena a correr nao ha contagem.
     waitingUntilRef.current = 0;
+    // O proximo arranque desenha logo o primeiro quadro.
+    lastSceneKeyRef.current = '';
+    lastSceneDrawAtRef.current = 0;
   }, []);
 
   const startCompositorLoop = useCallback(
@@ -1390,7 +1568,22 @@ export function useStreamEngine({
       const frameMs = 1000 / Math.max(5, fps);
       let nextAt = performance.now();
       const tick = () => {
-        drawCompositorFrame();
+        const agora = performance.now();
+        const chave = chaveDaCena();
+        // Redesenha so quando algo muda (imagem nova da fonte ou da webcam,
+        // alerta, configuracao, contagem ou relogio). Sem mudanca, o quadro
+        // que ja esta no canvas segue para o codificador: o envio continua a
+        // 60 fps, sem o custo de compor a cena outra vez.
+        const redesenhar =
+          chave !== lastSceneKeyRef.current ||
+          agora - lastSceneDrawAtRef.current >= REDRAW_SEGURANCA_MS;
+        if (redesenhar) {
+          drawCompositorFrame();
+          lastSceneKeyRef.current = chave;
+          lastSceneDrawAtRef.current = agora;
+        } else {
+          enviarQuadroAtual();
+        }
         const now = performance.now();
         nextAt += frameMs;
         if (nextAt < now) nextAt = now + frameMs;
@@ -1398,7 +1591,7 @@ export function useStreamEngine({
       };
       tick();
     },
-    [drawCompositorFrame, getConfig, stopCompositorLoop],
+    [chaveDaCena, drawCompositorFrame, enviarQuadroAtual, getConfig, stopCompositorLoop],
   );
 
   const stopWebcamStream = useCallback(() => {
@@ -1434,7 +1627,7 @@ export function useStreamEngine({
           },
           audio: false,
         });
-        const video = getHiddenVideo(webcamVideoRef);
+        const video = getHiddenVideo(webcamVideoRef, webcamFrameSeqRef);
         video.srcObject = stream;
         webcamStreamRef.current = stream;
         webcamDeviceActiveRef.current = deviceId;
@@ -1592,7 +1785,7 @@ export function useStreamEngine({
         }
         screenStreamRef.current = displayStream;
         setScreenActive(true);
-        const sVid = getHiddenVideo(screenVideoRef);
+        const sVid = getHiddenVideo(screenVideoRef, screenFrameSeqRef);
         sVid.srcObject = displayStream;
         // Algumas janelas minimizadas demoram a entregar o primeiro frame.
         // Nao bloqueia a captura se o video nao arrancar.
@@ -2755,6 +2948,8 @@ export function useStreamEngine({
       }
       stopCompositorLoop();
       releaseCaptureStreams();
+      pararContadoresRef.current.forEach((parar) => parar());
+      pararContadoresRef.current = [];
       if (micStreamRef.current) {
         micStreamRef.current.getTracks().forEach((t) => t.stop());
       }
