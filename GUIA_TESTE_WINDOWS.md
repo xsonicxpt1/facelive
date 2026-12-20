@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.40 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.41 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.40** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.41** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -323,10 +323,12 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel, ligações sem recodificar, ligações recodificadas, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, FFmpeg repetiu 34 imagens (0.1%). FFmpeg: codigo 0`
-- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 0, FFmpeg repetiu 34 imagens (0.1%). FFmpeg: codigo 0`
+- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- `codec do painel` é o formato que o painel entrega ao servidor. `video/webm;codecs=h264,opus` é o melhor caso: o painel usa H.264 e o FFmpeg pode copiar o vídeo sem recodificar. Se aparecer `predefinido do navegador`, o painel não escolheu formato. Se aparecer `vp8` ou `vp9`, o FFmpeg tem de recodificar sempre e o CPU sobe.
+- `ligacoes sem recodificar N` conta as ligações em que o FFmpeg fez `-c:v copy` (só remux, sem descodificar nem codificar vídeo). `ligacoes recodificadas M` conta as que voltaram a codificar; quando M é maior que 0, o resumo mostra entre parênteses o último codificador usado (ex.: `h264_nvenc` ou `libx264`). Se todas as ligações forem sem recodificar, está no melhor caminho. Se houver recodificadas, veja a consola: a linha `[LIVE] Video: recodificar (<motivo>).` diz porquê.
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
 - O resumo não menciona nenhum ficheiro; a live não grava no disco.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
@@ -350,8 +352,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.40. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.40).`
+- `[UPDATE] Versao nova disponivel: 1.2.41. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.41).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -361,9 +363,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.40...`
-- `[UPDATE] Versao 1.2.40 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.40. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.41...`
+- `[UPDATE] Versao 1.2.41 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.41. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.

@@ -93,6 +93,10 @@ interface LiveConnectionStats {
   outFrames: number | null;
   sendSeconds: number;
   exitCode: number | null;
+  // Video desta ligacao: copiado sem recodificar (-c:v copy) ou recodificado.
+  videoCopy: boolean;
+  // Codificador usado pelo FFmpeg quando recodifica (ex.: h264_nvenc).
+  encoder: string;
 }
 
 interface LiveSummaryTotals {
@@ -102,6 +106,9 @@ interface LiveSummaryTotals {
   totalFrames: number | null;
   falhas: number;
   codigoFinal: number | null;
+  semRecodificar: number;
+  recodificadas: number;
+  codificador: string;
 }
 
 function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
@@ -114,9 +121,18 @@ function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
   let temFrames = false;
   let falhas = 0;
   let codigoFinal: number | null = null;
+  let semRecodificar = 0;
+  let recodificadas = 0;
+  let codificador = '';
 
   for (const ligacao of ligacoes) {
     total += 1;
+    if (ligacao.videoCopy) {
+      semRecodificar += 1;
+    } else {
+      recodificadas += 1;
+      if (ligacao.encoder) codificador = ligacao.encoder;
+    }
     if (ligacao.sendFps !== null && ligacao.sendSeconds > 0) {
       envioSoma += ligacao.sendFps * ligacao.sendSeconds;
       envioPeso += ligacao.sendSeconds;
@@ -142,6 +158,9 @@ function somarLigacoes(ligacoes: LiveConnectionStats[]): LiveSummaryTotals {
     totalFrames: temFrames ? framesSoma : null,
     falhas,
     codigoFinal: total > 0 ? codigoFinal : null,
+    semRecodificar,
+    recodificadas,
+    codificador,
   };
 }
 
@@ -330,6 +349,9 @@ function openLiveSender(
   // Tempo de vida desta ligacao, para pesar o fps no resumo conjunto.
   let sendStartedAt: number | null = null;
   let sendEndedAt: number | null = null;
+  // Modo do video escolhido pelo servidor: copia direta ou recodificacao.
+  let videoCopy = false;
+  let videoEncoder = cfg.encoder;
 
   let resolveStarted: () => void = () => {};
   let rejectStarted: (err: Error) => void = () => {};
@@ -649,6 +671,8 @@ function openLiveSender(
             window.clearTimeout(startTimer);
             if (sendStartedAt === null) sendStartedAt = Date.now();
             const encoder = event.encoder || cfg.encoder;
+            videoCopy = Boolean(event.videoCopy);
+            videoEncoder = encoder;
             callbacks.onLog(`[LIVE] Servidor: ${event.server || 'Facebook (RTMPS)'}.`, 'info');
             if (event.videoCopy) {
               callbacks.onLog(
@@ -774,6 +798,8 @@ function openLiveSender(
           ? Math.max(0, (sendEndedAt - sendStartedAt) / 1000)
           : 0,
       exitCode: endCode,
+      videoCopy,
+      encoder: videoEncoder,
     }),
   };
 }
@@ -2569,6 +2595,11 @@ export function useStreamEngine({
         `${soma.lost} quedas de imagem`,
         `quadros desenhados ${soma.desenhados}`,
         `quadros enviados ${soma.enviados}`,
+        `codec do painel ${recorderMimeRef.current || 'predefinido do navegador'}`,
+        `ligacoes sem recodificar ${totais.semRecodificar}`,
+        `ligacoes recodificadas ${totais.recodificadas}${
+          totais.recodificadas > 0 && totais.codificador ? ` (${totais.codificador})` : ''
+        }`,
         repetidas === null
           ? 'FFmpeg sem contagem de imagens repetidas'
           : percentualRepetidas === null
