@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { LogEntry, LogLevel } from '../types/streamer';
+import { APP_VERSION, type LogEntry, type LogLevel } from '../types/streamer';
 
 interface TabConsoleProps {
   logs: LogEntry[];
@@ -16,6 +16,15 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
   const [temToken, setTemToken] = useState(false);
   // Pasta do ficheiro de log, quando a app esta instalada.
   const [pastaLog, setPastaLog] = useState('');
+  // Aviso depois de copiar a consola (desaparece ao fim de uns segundos).
+  const [copiado, setCopiado] = useState('');
+  const copiadoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiadoTimerRef.current !== null) window.clearTimeout(copiadoTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const api = window.updates;
@@ -94,6 +103,56 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
     }
   };
 
+  // Texto da consola inteira: cabecalho com a versao e uma linha por mensagem.
+  const textoDaConsola = () => {
+    const agora = new Date();
+    const quando = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(
+      agora.getDate(),
+    ).padStart(2, '0')} ${String(agora.getHours()).padStart(2, '0')}:${String(
+      agora.getMinutes(),
+    ).padStart(2, '0')}:${String(agora.getSeconds()).padStart(2, '0')}`;
+    const cabecalho = `FB Live Streamer ${APP_VERSION} - consola copiada em ${quando}`;
+    const linhas = logs.map((entry) => `${entry.time} [${entry.level.toUpperCase()}] ${entry.message}`);
+    return [cabecalho, ...linhas].join('\n');
+  };
+
+  // Botao "Copiar consola": copia todas as linhas para a area de transferencia.
+  const copiarConsola = async () => {
+    if (logs.length === 0) {
+      onLog?.('[LOG] A consola esta vazia. Nada para copiar.', 'warning');
+      return;
+    }
+    const texto = textoDaConsola();
+    let ok = false;
+    let erro = '';
+    const api = window.logs;
+    if (api?.copy) {
+      try {
+        const r = await api.copy(texto);
+        ok = Boolean(r?.ok);
+        erro = r?.error || '';
+      } catch (err) {
+        erro = err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (!ok && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(texto);
+        ok = true;
+      } catch (err) {
+        erro = erro || (err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (!ok) {
+      onLog?.(`[LOG] Nao foi possivel copiar a consola: ${erro || 'falha'}`, 'error');
+      return;
+    }
+    setCopiado(`Copiado: ${logs.length} linhas`);
+    if (copiadoTimerRef.current !== null) window.clearTimeout(copiadoTimerRef.current);
+    copiadoTimerRef.current = window.setTimeout(() => setCopiado(''), 4000);
+    onLog?.(`[LOG] Consola copiada para a area de transferencia: ${logs.length} linhas.`, 'info');
+  };
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [logs.length]);
@@ -167,14 +226,25 @@ export function TabConsole({ logs, onClearLogs, onLog }: TabConsoleProps) {
         </button>
         <button
           type="button"
-          onClick={() => void abrirPastaDoLog()}
+          onClick={() => void copiarConsola()}
           className="px-4 py-1.5 bg-[#2f6fed] hover:bg-[#3a7bf0] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
+        >
+          Copiar consola
+        </button>
+        <button
+          type="button"
+          onClick={() => void abrirPastaDoLog()}
+          className="px-4 py-1.5 bg-[#33333d] hover:bg-[#3d3d49] text-white text-xs font-semibold rounded-md cursor-pointer transition-colors"
         >
           Abrir pasta do log
         </button>
-        <span className="text-[11px] text-[#8a8a95]">
-          Copie estas mensagens ao pedir ajuda (a Stream Key fica oculta).
-        </span>
+        {copiado ? (
+          <span className="text-[11px] text-[#38d17a] font-semibold">{copiado}</span>
+        ) : (
+          <span className="text-[11px] text-[#8a8a95]">
+            Copiar consola copia todas as mensagens (a Stream Key fica oculta).
+          </span>
+        )}
       </div>
 
       <div className="text-[11px] text-[#6f6f7d] break-all">

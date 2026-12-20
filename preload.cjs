@@ -38,6 +38,8 @@ contextBridge.exposeInMainWorld('logs', {
     }),
   openFolder: () => ipcRenderer.invoke('logs:abrir-pasta'),
   folder: () => ipcRenderer.invoke('logs:ficheiro'),
+  // Botao "Copiar consola": poe o texto na area de transferencia.
+  copy: (texto) => ipcRenderer.invoke('logs:copiar', String(texto ?? '')),
 });
 
 contextBridge.exposeInMainWorld('secrets', {

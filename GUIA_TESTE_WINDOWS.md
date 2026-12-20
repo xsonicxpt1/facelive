@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.39 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.40 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.39** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.40** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -350,8 +350,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.39. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.39).`
+- `[UPDATE] Versao nova disponivel: 1.2.40. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.40).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -361,9 +361,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.39...`
-- `[UPDATE] Versao 1.2.39 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.39. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.40...`
+- `[UPDATE] Versao 1.2.40 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.40. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -407,7 +407,7 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - Mostra as mensagens com a hora.
 - As mensagens de erro são vermelhas e os avisos amarelos.
 - **Limpar consola** apaga a lista.
-- Copie as mensagens ao pedir ajuda. A Stream Key fica oculta.
+- **Copiar consola** copia todas as mensagens da lista para a area de transferencia, uma linha por mensagem, com a hora e o nivel. A primeira linha diz a versao da app e a hora em que copiou. Cole num ficheiro de texto ou numa mensagem para enviar o log de uma live. A Stream Key fica oculta. O botao mostra `Copiado: N linhas` e escreve `[LOG] Consola copiada para a area de transferencia: N linhas.` na consola.
 - Tudo o que aparece na consola fica tambem num ficheiro de log. A linha `[LOG] Consola tambem no ficheiro: ...` mostra o caminho.
 - **Abrir pasta do log** abre essa pasta no Explorador do Windows. Junte o ficheiro ao pedido de ajuda, em vez de copiar a consola.
 - O ficheiro chama-se `fblive-AAAA-MM-DD.log`, um por dia, na pasta de logs da app (`%APPDATA%\react-example\logs`).

@@ -76,10 +76,16 @@ export interface OpenLogFolderResult {
   error?: string;
 }
 
+export interface CopyLogResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface LogsApi {
   append: (entry: { time: string; message: string; level: 'info' | 'warning' | 'error' }) => Promise<boolean>;
   openFolder: () => Promise<OpenLogFolderResult>;
   folder: () => Promise<LogFileInfo>;
+  copy: (text: string) => Promise<CopyLogResult>;
 }
 
 declare global {

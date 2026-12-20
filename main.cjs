@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   ipcMain,
@@ -267,6 +268,17 @@ function registerLogIpc() {
       return { ok: !erro, path: pasta, error: erro || '' };
     } catch (error) {
       return { ok: false, path: pasta, error: (error && error.message) || 'falha' };
+    }
+  });
+
+  // Botao "Copiar consola": o texto vem do painel e vai para a area de
+  // transferencia do Windows.
+  ipcMain.handle('logs:copiar', (_event, texto) => {
+    try {
+      clipboard.writeText(String(texto ?? ''));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: (error && error.message) || 'falha' };
     }
   });
 
