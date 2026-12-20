@@ -221,6 +221,11 @@ function desenharEspera(
 // no pior caso a cena e redesenhada 4 vezes por segundo, nunca 60.
 const REDRAW_SEGURANCA_MS = 250;
 
+// Espelho da pre-visualizacao: no maximo uma copia a cada 80 ms (cerca de
+// 12 fps), dentro da faixa de 10 a 15 fps. Entre copias o canvas do painel
+// fica com a ultima imagem, sem custo.
+const MIRROR_INTERVAL_MS = 80;
+
 type VideoComContador = HTMLVideoElement & {
   requestVideoFrameCallback?: (callback: () => void) => number;
   cancelVideoFrameCallback?: (handle: number) => void;
@@ -941,6 +946,8 @@ export function useStreamEngine({
   const gameOriginRef = useRef<'loopback' | 'fonte' | 'nenhuma'>('nenhuma');
   const runStateRef = useRef<StreamRunState>('stopped');
   const previewActiveRef = useRef(false);
+  // Momento da ultima copia da cena para o canvas da pre-visualizacao.
+  const lastMirrorAtRef = useRef(0);
   const alertSoundFileRef = useRef<File | null>(null);
   const alertSoundFileUrlRef = useRef<string>('');
   const defaultAlertBufferRef = useRef<AudioBuffer | null>(null);
@@ -1479,14 +1486,28 @@ export function useStreamEngine({
       ctx.restore();
     }
 
-    // 5. Mirror to Preview Canvas so o painel ve a cena. So quando a
-    // pre-visualizacao esta aberta: evita desenhar 60 vezes por segundo num
-    // canvas escondido.
+    // 5. Espelho para o canvas da pre-visualizacao, so quando vale a pena:
+    // pre-visualizacao aberta, janela visivel (nao minimizada) e canvas do
+    // painel a vista (separador ativo). Copia no maximo a cada 80 ms (cerca
+    // de 12 fps) e para um canvas pequeno (480x270 no painel), para gastar
+    // menos CPU do que copiar a cena inteira em todos os quadros.
     if (previewActiveRef.current && previewCanvasRef.current) {
-      const pCanvas = previewCanvasRef.current;
-      const pCtx = pCanvas.getContext('2d');
-      if (pCtx) {
-        pCtx.drawImage(canvas, 0, 0, pCanvas.width, pCanvas.height);
+      const agoraEspelho = performance.now();
+      if (agoraEspelho - lastMirrorAtRef.current >= MIRROR_INTERVAL_MS) {
+        const pCanvas = previewCanvasRef.current;
+        const janelaVisivel =
+          !document.hidden && document.visibilityState === 'visible';
+        const canvasAVista =
+          pCanvas.getClientRects().length > 0 &&
+          pCanvas.offsetWidth > 0 &&
+          pCanvas.offsetHeight > 0;
+        if (janelaVisivel && canvasAVista) {
+          const pCtx = pCanvas.getContext('2d');
+          if (pCtx) {
+            pCtx.drawImage(canvas, 0, 0, pCanvas.width, pCanvas.height);
+            lastMirrorAtRef.current = agoraEspelho;
+          }
+        }
       }
     }
 

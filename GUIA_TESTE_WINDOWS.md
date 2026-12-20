@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.41 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.42 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.41** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.42** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -221,6 +221,8 @@ A pré-visualização mostra a mesma composição da gravação: jogo, webcam, o
 
 **Esperado:** o estado passa a **A receber imagens...** e aparece a imagem do ecrã.
 
+O espelho para o painel é leve: desenha num canvas de 480x270 e copia no máximo a cada 80 ms (cerca de 12 fps). Não copia nada quando a janela está minimizada ou quando o separador Pré-visualização não está à vista. Durante a live a pré-visualização fica fechada e não há espelho.
+
 ## 5. Testar tudo e testar upload
 
 - **Testar tudo (10 s)** fecha a pré-visualização, testa o FFmpeg com o codificador e a qualidade escolhidos e grava 10 s da composição.
@@ -352,8 +354,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.41. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.41).`
+- `[UPDATE] Versao nova disponivel: 1.2.42. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.42).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -363,9 +365,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.41...`
-- `[UPDATE] Versao 1.2.41 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.41. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.42...`
+- `[UPDATE] Versao 1.2.42 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.42. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.

@@ -41,8 +41,8 @@ export function TabPreview({
       <div className="flex-1 min-h-[320px] bg-[#0d0d12] border border-white/5 rounded-xl flex items-center justify-center overflow-hidden relative">
         <canvas
           ref={previewCanvasRef}
-          width={720}
-          height={405}
+          width={480}
+          height={270}
           className={`max-w-full max-h-full aspect-video object-contain ${
             previewActive ? 'block' : 'hidden'
           }`}
