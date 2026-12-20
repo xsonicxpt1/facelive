@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.38 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.39 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.38** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.39** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -197,7 +197,7 @@ Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o r
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
-Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro. Os quadros continuam a sair para o codificador à taxa do perfil (30 ou 60 fps), por isso o envio e o resumo ficam iguais. Quando chega imagem nova do ecrã ou da webcam, a cena é composta outra vez. O banner de alerta, a contagem da cena de espera, o relógio do overlay e as mudanças de configuração também redesenham a cena.
+Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro. Os quadros continuam a sair para o codificador à taxa do perfil (30 ou 60 fps), por isso o envio e o resumo ficam iguais. Quando chega imagem nova do ecrã ou da webcam, a cena é composta outra vez. O banner de alerta, a contagem da cena de espera, o relógio do overlay e as mudanças de configuração também redesenham a cena. No resumo no fim da live, `quadros desenhados` fica muito abaixo de `quadros enviados` com a cena parada (veja a secção 8).
 
 ### Níveis e volumes
 
@@ -323,10 +323,10 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, FFmpeg repetiu 34 imagens (0.4%). FFmpeg: codigo 0`
-- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, FFmpeg repetiu 70 imagens (0.4%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, FFmpeg repetiu 34 imagens (0.1%). FFmpeg: codigo 0`
+- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
 - O resumo não menciona nenhum ficheiro; a live não grava no disco.
 - Se o FFmpeg não enviar progresso, o resumo mostra `envio sem dados de fps` e `FFmpeg sem contagem de imagens repetidas`.
@@ -342,14 +342,16 @@ Acima de 5% a imagem pode ficar aos saltos. O aviso `More than 1000 frames dupli
 
 Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só aparece depois de o FFmpeg fechar. Com a cena parada, o painel reenvia o último quadro em vez de o desenhar outra vez; o envio continua à taxa do perfil.
 
+**Quadros desenhados** conta as vezes que o painel compôs a cena outra vez. **Quadros enviados** conta os quadros entregues ao codificador do painel: um por cada tick, mesmo quando a cena não é redesenhada. Com a cena parada, `quadros desenhados` fica muito abaixo de `quadros enviados` (cerca de 4 por segundo, pela rede de segurança de 250 ms). Com a cena sempre a mexer, como o jogo em movimento, os dois ficam perto um do outro. Numa live de 2 min a 60 fps com a cena parada, o esperado é cerca de 7200 `quadros enviados` e cerca de 480 `quadros desenhados`. Se `quadros desenhados` ficar perto de `quadros enviados`, a cena está a ser composta em todos os quadros.
+
 **Quedas de imagem** contam os frames que a cena devia ter enviado e não enviou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
 
 **Atualizar.** Quando ha versao nova, aparece no cabecalho o botao **Atualizar para vX**. Ao clicar, a app descarrega a atualizacao e instala sozinha: fecha, instala e volta a abrir. O download so comeca com este clique.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.38. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.38).`
+- `[UPDATE] Versao nova disponivel: 1.2.39. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.39).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -359,9 +361,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.38...`
-- `[UPDATE] Versao 1.2.38 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.38. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.39...`
+- `[UPDATE] Versao 1.2.39 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.39. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.

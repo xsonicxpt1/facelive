@@ -879,7 +879,12 @@ export function useStreamEngine({
   // Faixa do canvas.captureStream(0): cada composicao pede uma imagem.
   const captureTrackRef = useRef<CanvasCaptureMediaStreamTrack | null>(null);
   const startedAtRef = useRef<number>(0);
-  const framesDrawnRef = useRef<number>(0);
+  // Quadros entregues ao codificador do painel: um por tick, mesmo quando a
+  // cena nao e redesenhada. Da o fps de captura e as quedas.
+  const framesEnviadosRef = useRef<number>(0);
+  // Quadros em que a cena foi composta outra vez. Com a cena parada fica
+  // muito abaixo dos enviados.
+  const framesDesenhadosRef = useRef<number>(0);
   // Contadores de imagens novas da fonte e da webcam (sobem quando chega
   // imagem nova). A assinatura da cena usa-os para saltar o redesenho quando
   // nada mudou; os quadros continuam a sair a 60 fps pelo requestFrame.
@@ -895,7 +900,7 @@ export function useStreamEngine({
   );
   const recordedBytesWindowRef = useRef<number>(0);
   // Somas da sessao para o resumo do fim: frames, bytes, quedas e segundos.
-  const sessionSumRef = useRef({ frames: 0, bytes: 0, lost: 0, seconds: 0 });
+  const sessionSumRef = useRef({ enviados: 0, desenhados: 0, bytes: 0, lost: 0, seconds: 0 });
   // Todas as ligacoes que arrancaram nesta live, para somar no resumo.
   const liveConnectionsRef = useRef<LiveSender[]>([]);
   // Fim da contagem da cena de espera. 0 quando nao ha contagem a correr.
@@ -1233,7 +1238,7 @@ export function useStreamEngine({
   // todos os ticks, mesmo quando a cena nao e redesenhada: o envio continua a
   // 60 fps, com o canvas a repetir a ultima cena.
   const enviarQuadroAtual = useCallback(() => {
-    framesDrawnRef.current += 1;
+    framesEnviadosRef.current += 1;
     // Captura explicita: uma imagem por cada composicao. Assim o
     // MediaRecorder recebe exatamente os quadros que foram desenhados.
     const track = captureTrackRef.current;
@@ -1459,6 +1464,7 @@ export function useStreamEngine({
       }
     }
 
+    framesDesenhadosRef.current += 1;
     enviarQuadroAtual();
   }, [enviarQuadroAtual, ensureOverlayImageLoaded, getAlertText, getConfig]);
 
@@ -2323,7 +2329,7 @@ export function useStreamEngine({
         const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
         recordedChunksRef.current = [];
         recordedBytesWindowRef.current = 0;
-        sessionSumRef.current = { frames: 0, bytes: 0, lost: 0, seconds: 0 };
+        sessionSumRef.current = { enviados: 0, desenhados: 0, bytes: 0, lost: 0, seconds: 0 };
         liveConnectionsRef.current = [];
         lowQualitySecondsRef.current = 0;
         lowQualityWarnedRef.current = false;
@@ -2383,7 +2389,8 @@ export function useStreamEngine({
         }
 
         startedAtRef.current = Date.now();
-        framesDrawnRef.current = 0;
+        framesEnviadosRef.current = 0;
+        framesDesenhadosRef.current = 0;
         statsWindowStartRef.current = Date.now();
         liveDisplay.set({ elapsedSeconds: 0 });
         if (fileMode) {
@@ -2545,7 +2552,7 @@ export function useStreamEngine({
       const inicio = startedAtRef.current || Date.now();
       const segundos = Math.max(0, Math.round((Date.now() - inicio) / 1000));
       const soma = sessionSumRef.current;
-      const fpsMedio = soma.seconds > 0 ? soma.frames / soma.seconds : 0;
+      const fpsMedio = soma.seconds > 0 ? soma.enviados / soma.seconds : 0;
       const kbpsMedio = soma.seconds > 0 ? (soma.bytes * 8) / 1000 / soma.seconds : 0;
       const fpsDoEnvio = totais.envioFps;
       const repetidas = totais.repetidas;
@@ -2560,6 +2567,8 @@ export function useStreamEngine({
         fpsDoEnvio === null ? 'envio sem dados de fps' : `envio ${fpsDoEnvio.toFixed(1)} fps`,
         `${Math.round(kbpsMedio)} kbps`,
         `${soma.lost} quedas de imagem`,
+        `quadros desenhados ${soma.desenhados}`,
+        `quadros enviados ${soma.enviados}`,
         repetidas === null
           ? 'FFmpeg sem contagem de imagens repetidas'
           : percentualRepetidas === null
@@ -2872,7 +2881,7 @@ export function useStreamEngine({
       const dtSec = Math.max(0.5, (now - statsWindowStartRef.current) / 1000);
       const cfg = getConfig();
       const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
-      const actualFps = framesDrawnRef.current / dtSec;
+      const actualFps = framesEnviadosRef.current / dtSec;
       const actualKbps = (recordedBytesWindowRef.current * 8) / 1000 / dtSec;
       const speed = profile.fps > 0 ? Math.min(1.0, actualFps / profile.fps) : 1.0;
 
@@ -2900,9 +2909,10 @@ export function useStreamEngine({
 
       // Soma para o resumo do fim da live.
       const soma = sessionSumRef.current;
-      soma.frames += framesDrawnRef.current;
+      soma.enviados += framesEnviadosRef.current;
+      soma.desenhados += framesDesenhadosRef.current;
       soma.bytes += recordedBytesWindowRef.current;
-      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - framesDrawnRef.current);
+      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - framesEnviadosRef.current);
       soma.seconds += dtSec;
 
       liveDisplay.set({
@@ -2914,7 +2924,8 @@ export function useStreamEngine({
         },
       });
 
-      framesDrawnRef.current = 0;
+      framesEnviadosRef.current = 0;
+      framesDesenhadosRef.current = 0;
       recordedBytesWindowRef.current = 0;
       statsWindowStartRef.current = now;
     }, 1000);
