@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.45 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.46 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.45** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.46** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -359,8 +359,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.45. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.45).`
+- `[UPDATE] Versao nova disponivel: 1.2.46. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.46).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -370,9 +370,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.45...`
-- `[UPDATE] Versao 1.2.45 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.45. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.46...`
+- `[UPDATE] Versao 1.2.46 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.46. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.

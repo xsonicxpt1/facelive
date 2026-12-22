@@ -2494,6 +2494,11 @@ export function useStreamEngine({
         );
 
         if (!fileMode) {
+          try {
+            (window as any).metrics?.start?.();
+          } catch {
+            // ignore
+          }
           liveStartingRef.current = true;
           pendingDropRef.current = null;
           const generation = ++liveGenerationRef.current;
@@ -2525,6 +2530,11 @@ export function useStreamEngine({
           } catch (err) {
             liveStartingRef.current = false;
             pendingDropRef.current = null;
+            try {
+              await (window as any).metrics?.stop?.();
+            } catch {
+              // ignore
+            }
             if (stoppingRef.current) return false;
             const msg = err instanceof Error ? err.message : String(err);
             liveSenderRef.current = null;
@@ -2580,6 +2590,11 @@ export function useStreamEngine({
       } catch (err) {
         liveStartingRef.current = false;
         pendingDropRef.current = null;
+        try {
+          await (window as any).metrics?.stop?.();
+        } catch {
+          // ignore
+        }
         const msg = err instanceof Error ? err.message : String(err);
         const failedSender = liveSenderRef.current;
         liveSenderRef.current = null;
@@ -2615,6 +2630,12 @@ export function useStreamEngine({
 
   const stopRecordingOrLive = useCallback(async () => {
     if (stoppingRef.current || runStateRef.current === 'stopped') return;
+    let cpuMedias: { painel: number | null; gpu: number | null; ffmpeg: number | null } | null = null;
+    try {
+      cpuMedias = await (window as any).metrics?.stop?.();
+    } catch {
+      cpuMedias = null;
+    }
     stoppingRef.current = true;
 
     // Cancela esperas e tentativas de reconexao pendentes.
@@ -2748,6 +2769,9 @@ export function useStreamEngine({
         `ligacoes recodificadas ${totais.recodificadas}${
           totais.recodificadas > 0 && totais.codificador ? ` (${totais.codificador})` : ''
         }`,
+        ...(cpuMedias?.painel != null ? [`CPU painel ${cpuMedias.painel.toFixed(1)}%`] : []),
+        ...(cpuMedias?.gpu != null ? [`CPU GPU ${cpuMedias.gpu.toFixed(1)}%`] : []),
+        ...(cpuMedias?.ffmpeg != null ? [`CPU FFmpeg ${cpuMedias.ffmpeg.toFixed(1)}%`] : []),
         // Imagens repetidas so existem quando o FFmpeg recodifica. No remux
         // (-c:v copy) os quadros seguem tal e qual: a linha sai do resumo.
         ...(totais.recodificadas > 0

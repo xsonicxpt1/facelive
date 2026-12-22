@@ -2122,3 +2122,7 @@ if (process.env.ELECTRON !== '1') {
     process.exit(1);
   });
 }
+
+export function getActiveLivePid(): number | null {
+  return activeLive ? (activeLive.pid ?? null) : null;
+}

@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 // API minima para a janela escolher o ecra, a janela ou o jogo a capturar.
+contextBridge.exposeInMainWorld('metrics', {
+  start: () => ipcRenderer.invoke('metrics:cpu:start'),
+  stop: () => ipcRenderer.invoke('metrics:cpu:stop'),
+});
+
 contextBridge.exposeInMainWorld('desktop', {
   listSources: () => ipcRenderer.invoke('desktop:list-sources'),
   selectSource: (id, withAudio) =>
