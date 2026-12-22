@@ -90,6 +90,8 @@ let hwDecodeRuntimeFailed = false;
 let remuxProbeCache: EncoderTestResult | null = null;
 let copyRuntimeFailed = false;
 let activeLive: ChildProcessWithoutNullStreams | null = null;
+// Contador de quadros de video do WebM da live ativa (so no remux).
+let contadorWebmVivo: WebmVideoFrameCounter | null = null;
 
 // Ultimo pedido de envio de live. Serve para o painel explicar uma falha sem
 // adivinhar: se o pedido chegou ao servidor e se o FFmpeg arrancou.
@@ -593,6 +595,333 @@ async function resolveVideoMode(
   return { copy: true, reason: '' };
 }
 
+// Conta os quadros de video que chegam do painel no WebM (MediaRecorder).
+// No remux (-c:v copy) o FFmpeg nao informa fps nem frames no -progress: os
+// pacotes de video passam tal e qual para o FLV. Contar os SimpleBlock/Block
+// da faixa de video da o numero real de imagens enviadas; a dividir pelo
+// tempo de saida do FFmpeg da o fps real do envio, sem tocar no caminho de
+// copia. O WebM e lido em streaming, aos bocados, sem guardar os quadros.
+interface WebmVideoFrameCounter {
+  push: (chunk: Uint8Array) => void;
+  videoFrames: () => number;
+}
+
+// Elementos do WebM/Matroska que interessam a contagem. Os restantes sao
+// saltados pelo tamanho.
+const ID_SEGMENTO = 0x18538067;
+const ID_EBML = 0x1a45dfa3;
+const ID_TRACKS = 0x1654ae6b;
+const ID_TRACK_ENTRY = 0xae;
+const ID_TRACK_NUMBER = 0xd7;
+const ID_TRACK_TYPE = 0x83;
+const ID_CLUSTER = 0x1f43b675;
+const ID_SIMPLE_BLOCK = 0xa3;
+const ID_BLOCK_GROUP = 0xa0;
+const ID_BLOCK = 0xa1;
+const ID_VOID = 0xec;
+const ID_CRC32 = 0xbf;
+// Elementos que so existem dentro do Segment: se aparecerem dentro de um
+// Cluster de tamanho desconhecido, o Cluster acabou.
+const IDS_DO_SEGMENTO = new Set([
+  ID_CLUSTER,
+  ID_TRACKS,
+  0x114d9b74, // SeekHead
+  0x1549a966, // Info
+  0x1c53bb6b, // Cues
+  0x1941a469, // Attachments
+  0x1043a770, // Chapters
+  0x1254c367, // Tags
+]);
+
+function createWebmVideoFrameCounter(): WebmVideoFrameCounter {
+  let buf: Buffer = Buffer.alloc(0);
+  let pos = 0;
+  // Offset absoluto do buf[0] no fluxo.
+  let base = 0;
+  // Offset absoluto ate onde se esta a saltar conteudo (-1 quando nada).
+  let pularAte = -1;
+  let videoTrack = 0;
+  let quadros = 0;
+  let morto = false;
+  const pilha: Array<{ tipo: 'segmento' | 'cluster' | 'grupo'; fim: number }> = [];
+
+  // Le um ID EBML (1 a 4 bytes, com o bit marcador). null = incompleto ou
+  // invalido; invalido marca o contador como morto.
+  const lerId = (p: number): { len: number; id: number } | null => {
+    if (p >= buf.length) return null;
+    const b0 = buf[p];
+    let len = 0;
+    if (b0 & 0x80) len = 1;
+    else if (b0 & 0x40) len = 2;
+    else if (b0 & 0x20) len = 3;
+    else if (b0 & 0x10) len = 4;
+    else {
+      morto = true;
+      return null;
+    }
+    if (p + len > buf.length) return null;
+    let id = 0;
+    for (let i = 0; i < len; i += 1) id = id * 256 + buf[p + i];
+    return { len, id };
+  };
+
+  // Le um tamanho EBML (VINT, 1 a 8 bytes). O valor desconhecido (todos os
+  // bits a 1) da Infinity.
+  const lerTamanho = (p: number): { len: number; valor: number; desconhecido: boolean } | null => {
+    if (p >= buf.length) return null;
+    const b0 = buf[p];
+    let len = 0;
+    for (let i = 0; i < 8; i += 1) {
+      if (b0 & (0x80 >> i)) {
+        len = i + 1;
+        break;
+      }
+    }
+    if (len === 0) {
+      morto = true;
+      return null;
+    }
+    if (p + len > buf.length) return null;
+    const maxPrimeiro = 0xff >> len;
+    let valor = b0 & maxPrimeiro;
+    let todosUns = valor === maxPrimeiro;
+    for (let i = 1; i < len; i += 1) {
+      const b = buf[p + i];
+      if (b !== 0xff) todosUns = false;
+      valor = valor * 256 + b;
+    }
+    return { len, valor, desconhecido: todosUns };
+  };
+
+  const lerUint = (p: number, tamanho: number): number => {
+    let v = 0;
+    for (let i = 0; i < tamanho && i < 8; i += 1) v = v * 256 + buf[p + i];
+    return v;
+  };
+
+  // Cabecalho de um elemento dentro do Tracks (tamanho sempre conhecido).
+  const lerCabecalho = (
+    p: number,
+    fim: number,
+  ): { id: number; tamanho: number; dados: number } | null => {
+    if (p >= fim || p >= buf.length) return null;
+    const b0 = buf[p];
+    let lenId = 0;
+    if (b0 & 0x80) lenId = 1;
+    else if (b0 & 0x40) lenId = 2;
+    else if (b0 & 0x20) lenId = 3;
+    else if (b0 & 0x10) lenId = 4;
+    else return null;
+    if (p + lenId + 1 > fim || p + lenId + 1 > buf.length) return null;
+    let id = 0;
+    for (let i = 0; i < lenId; i += 1) id = id * 256 + buf[p + i];
+    const s0 = buf[p + lenId];
+    let lenTam = 0;
+    for (let i = 0; i < 8; i += 1) {
+      if (s0 & (0x80 >> i)) {
+        lenTam = i + 1;
+        break;
+      }
+    }
+    if (lenTam === 0 || p + lenId + lenTam > fim || p + lenId + lenTam > buf.length) {
+      return null;
+    }
+    const maxPrimeiro = 0xff >> lenTam;
+    let tam = s0 & maxPrimeiro;
+    let todosUns = tam === maxPrimeiro;
+    for (let i = 1; i < lenTam; i += 1) {
+      const b = buf[p + lenId + i];
+      if (b !== 0xff) todosUns = false;
+      tam = tam * 256 + b;
+    }
+    if (todosUns) return null;
+    const dados = p + lenId + lenTam;
+    if (dados + tam > fim) return null;
+    return { id, tamanho: tam, dados };
+  };
+
+  // Tracks -> TrackEntry -> TrackNumber + TrackType. Guarda o numero da faixa
+  // de video (TrackType 1).
+  const lerFaixas = (inicio: number, tamanho: number): void => {
+    const fim = inicio + tamanho;
+    let p = inicio;
+    while (p < fim) {
+      const cab = lerCabecalho(p, fim);
+      if (!cab) {
+        morto = true;
+        return;
+      }
+      const fimDados = cab.dados + cab.tamanho;
+      if (cab.id === ID_TRACK_ENTRY) {
+        let numero = 0;
+        let tipo = 0;
+        let q = cab.dados;
+        while (q < fimDados) {
+          const c = lerCabecalho(q, fimDados);
+          if (!c) {
+            morto = true;
+            return;
+          }
+          if (c.id === ID_TRACK_NUMBER) numero = lerUint(c.dados, c.tamanho);
+          else if (c.id === ID_TRACK_TYPE) tipo = lerUint(c.dados, c.tamanho);
+          q = c.dados + c.tamanho;
+        }
+        if (tipo === 1 && numero > 0) videoTrack = numero;
+      }
+      p = fimDados;
+    }
+  };
+
+  // SimpleBlock (0xA3) e Block (0xA1): comeca pelo numero da faixa (VINT).
+  // 1 = contado, 0 = espera mais bytes, -1 = stream invalido.
+  const contarBloco = (dataAbs: number, tamanho: number, desconhecido: boolean): number => {
+    if (desconhecido) {
+      morto = true;
+      return -1;
+    }
+    const inicio = dataAbs - base;
+    if (inicio < 0 || inicio >= buf.length) return 0;
+    const b0 = buf[inicio];
+    let len = 0;
+    for (let i = 0; i < 8; i += 1) {
+      if (b0 & (0x80 >> i)) {
+        len = i + 1;
+        break;
+      }
+    }
+    if (len === 0 || tamanho < len + 3) {
+      morto = true;
+      return -1;
+    }
+    if (inicio + len > buf.length) return 0;
+    let faixa = b0 & (0xff >> len);
+    for (let i = 1; i < len; i += 1) faixa = faixa * 256 + buf[inicio + i];
+    if (videoTrack > 0 && faixa === videoTrack) quadros += 1;
+    return 1;
+  };
+
+  const processar = (): void => {
+    while (!morto) {
+      // Salta o conteudo de um elemento que nao interessa.
+      if (pularAte >= 0) {
+        const cur = base + pos;
+        if (cur >= pularAte) {
+          pularAte = -1;
+        } else {
+          const n = Math.min(buf.length - pos, pularAte - cur);
+          pos += n;
+          if (cur + n < pularAte) return;
+          pularAte = -1;
+        }
+      }
+      // Fecha contentores de tamanho conhecido que ja acabaram.
+      while (pilha.length > 0 && pilha[pilha.length - 1].fim <= base + pos) {
+        pilha.pop();
+      }
+      if (pos >= buf.length) return;
+      const abs = base + pos;
+      const idInfo = lerId(pos);
+      if (!idInfo) return;
+      const tamInfo = lerTamanho(pos + idInfo.len);
+      if (!tamInfo) return;
+      const cabLen = idInfo.len + tamInfo.len;
+      const dataAbs = abs + cabLen;
+      const fim = tamInfo.desconhecido ? Infinity : dataAbs + tamInfo.valor;
+      const contexto = pilha.length > 0 ? pilha[pilha.length - 1].tipo : 'raiz';
+      const id = idInfo.id;
+
+      const saltar = (): void => {
+        if (!Number.isFinite(fim)) {
+          morto = true;
+          return;
+        }
+        pos += cabLen;
+        pularAte = fim;
+      };
+
+      if (contexto === 'raiz') {
+        if (id === ID_SEGMENTO) {
+          pos += cabLen;
+          pilha.push({ tipo: 'segmento', fim });
+        } else if (id === ID_EBML || id === ID_VOID || id === ID_CRC32) {
+          saltar();
+        } else {
+          morto = true;
+        }
+      } else if (contexto === 'segmento') {
+        if (id === ID_CLUSTER) {
+          pos += cabLen;
+          pilha.push({ tipo: 'cluster', fim });
+        } else if (id === ID_TRACKS) {
+          if (!Number.isFinite(fim) || tamInfo.valor > 4 * 1024 * 1024) {
+            morto = true;
+            return;
+          }
+          // Espera pelo Tracks completo antes de ler as faixas.
+          if (dataAbs + tamInfo.valor > base + buf.length) return;
+          lerFaixas(pos + cabLen, tamInfo.valor);
+          pos += cabLen + tamInfo.valor;
+        } else {
+          saltar();
+        }
+      } else if (contexto === 'cluster') {
+        if (IDS_DO_SEGMENTO.has(id)) {
+          // Cluster de tamanho desconhecido acabou: o elemento e do Segment.
+          pilha.pop();
+          continue;
+        }
+        if (id === ID_SIMPLE_BLOCK) {
+          const r = contarBloco(dataAbs, tamInfo.valor, tamInfo.desconhecido);
+          if (r === 0) return;
+          if (r < 0) return;
+          saltar();
+        } else if (id === ID_BLOCK_GROUP) {
+          if (!Number.isFinite(fim)) {
+            morto = true;
+            return;
+          }
+          pos += cabLen;
+          pilha.push({ tipo: 'grupo', fim });
+        } else {
+          saltar();
+        }
+      } else {
+        // Dentro de um BlockGroup.
+        if (id === ID_BLOCK) {
+          const r = contarBloco(dataAbs, tamInfo.valor, tamInfo.desconhecido);
+          if (r === 0) return;
+          if (r < 0) return;
+          saltar();
+        } else {
+          saltar();
+        }
+      }
+      if (morto) return;
+    }
+  };
+
+  const push = (chunk: Uint8Array): void => {
+    if (morto || !chunk || chunk.length === 0) return;
+    try {
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      buf = buf.length > 0 ? Buffer.concat([buf, data]) : data;
+      processar();
+      if (pos > 0) {
+        base += pos;
+        buf = pos >= buf.length ? Buffer.alloc(0) : Buffer.from(buf.subarray(pos));
+        pos = 0;
+      }
+    } catch {
+      morto = true;
+    }
+  };
+
+  return {
+    push,
+    videoFrames: () => (morto ? 0 : quadros),
+  };
+}
+
 function buildLiveArgs(
   key: string,
   profile: EncoderProfile,
@@ -1019,6 +1348,11 @@ async function createAppServer(): Promise<void> {
       server: RTMPS_BASE,
     });
 
+    // No remux o FFmpeg nao informa fps: os quadros de video do WebM sao
+    // contados a parte, sem tocar no caminho de copia.
+    const contadorWebm = video.copy ? createWebmVideoFrameCounter() : null;
+    contadorWebmVivo = contadorWebm;
+
     // A live envia apenas ao Facebook. Nunca grava ficheiro local.
     const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, decode.hw, video.copy), {
       windowsHide: true,
@@ -1027,12 +1361,15 @@ async function createAppServer(): Promise<void> {
     diagnostico.status = 'a-enviar';
     activeLive = ff;
 
-    // Progresso do FFmpeg (fps real, frames repetidos). Os valores sao
-    // cumulativos; guarda-se o ultimo valor valido de cada chave.
+    // Progresso do FFmpeg (fps real, frames repetidos, tempo de saida). Os
+    // valores sao cumulativos; guarda-se o ultimo valor valido de cada chave.
     let progressoBuf = '';
     let fpsEnvio: number | null = null;
     let framesRepetidos: number | null = null;
     let framesSaida: number | null = null;
+    // Tempo de saida escrito pelo FFmpeg, em microssegundos. No remux da o
+    // denominador do fps real (quadros de video / tempo de saida).
+    let tempoSaidaUs: number | null = null;
     ff.stdout.on('data', (chunk: Buffer) => {
       progressoBuf += chunk.toString();
       const linhas = progressoBuf.split(/\r?\n/);
@@ -1048,6 +1385,7 @@ async function createAppServer(): Promise<void> {
         if (chave === 'fps') fpsEnvio = numero;
         else if (chave === 'dup_frames') framesRepetidos = numero;
         else if (chave === 'frame') framesSaida = numero;
+        else if (chave === 'out_time_us' || chave === 'out_time_ms') tempoSaidaUs = numero;
       }
     });
 
@@ -1086,6 +1424,21 @@ async function createAppServer(): Promise<void> {
       if (activeLive === ff) {
         activeLive = null;
       }
+      if (contadorWebmVivo === contadorWebm) {
+        contadorWebmVivo = null;
+      }
+      // No remux o FFmpeg nao informa fps (copia sem codificador). O fps real
+      // do envio e o numero de quadros de video do WebM que seguiram para o
+      // FLV a dividir pelo tempo de saida escrito pelo FFmpeg.
+      let fpsFinal = fpsEnvio;
+      if (video.copy && contadorWebm) {
+        const quadrosCopia = contadorWebm.videoFrames();
+        const segundosSaida =
+          tempoSaidaUs !== null && tempoSaidaUs > 0 ? tempoSaidaUs / 1_000_000 : 0;
+        if (quadrosCopia > 0 && segundosSaida > 0.2) {
+          fpsFinal = quadrosCopia / segundosSaida;
+        }
+      }
       if (stderrBuf) {
         emitLine(stderrBuf);
         stderrBuf = '';
@@ -1115,7 +1468,7 @@ async function createAppServer(): Promise<void> {
         ok,
         ...(ok ? {} : { error: detail || 'O FFmpeg terminou.' }),
         code: diagnostico.endCode,
-        fps: fpsEnvio,
+        fps: fpsFinal,
         dupFrames: framesRepetidos,
         outFrames: framesSaida,
         encoderFailed: hardwareFailed,
@@ -1189,6 +1542,8 @@ async function createAppServer(): Promise<void> {
     }
     const chunk = req.body;
     if (Buffer.isBuffer(chunk) && chunk.length > 0) {
+      // Conta os quadros de video do WebM no remux (copia tal e qual).
+      contadorWebmVivo?.push(chunk);
       try {
         activeLive.stdin.write(chunk);
       } catch {
@@ -1756,7 +2111,7 @@ async function createAppServer(): Promise<void> {
   server.headersTimeout = 60_000;
 }
 
-export { createAppServer };
+export { createAppServer, createWebmVideoFrameCounter };
 
 if (process.env.ELECTRON !== '1') {
   createAppServer().catch((err) => {
