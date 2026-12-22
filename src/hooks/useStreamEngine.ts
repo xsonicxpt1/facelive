@@ -226,6 +226,60 @@ const REDRAW_SEGURANCA_MS = 250;
 // fica com a ultima imagem, sem custo.
 const MIRROR_INTERVAL_MS = 80;
 
+// Relogio de quadros num Web Worker. O worker agenda cada tick com um relogio
+// absoluto (sem deriva) e so agenda o seguinte depois de o painel confirmar
+// que tratou o anterior. Uma pausa do painel nao junta varios ticks em
+// rajada, e o ritmo nao depende dos temporizadores da janela (no Windows
+// ficam presos aos 15,6 ms).
+const RELOGIO_WORKER_SRC = [
+  'var ativo = false;',
+  'var frameMs = 1000 / 60;',
+  'var nextAt = 0;',
+  'var timer = 0;',
+  'function agendar() {',
+  '  if (!ativo) return;',
+  '  var espera = nextAt - performance.now();',
+  '  if (espera < 0) espera = 0;',
+  '  timer = setTimeout(disparar, espera);',
+  '}',
+  'function disparar() {',
+  '  if (!ativo) return;',
+  '  postMessage("tick");',
+  '}',
+  'self.onmessage = function (ev) {',
+  '  var d = ev.data || {};',
+  '  if (d.type === "start") {',
+  '    ativo = true;',
+  '    frameMs = 1000 / Math.max(5, Number(d.fps) || 30);',
+  '    nextAt = performance.now();',
+  '    agendar();',
+  '  } else if (d.type === "ack") {',
+  '    if (!ativo) return;',
+  '    nextAt += frameMs;',
+  '    var agora = performance.now();',
+  '    if (nextAt < agora) nextAt = agora + frameMs;',
+  '    agendar();',
+  '  } else if (d.type === "stop") {',
+  '    ativo = false;',
+  '    clearTimeout(timer);',
+  '  }',
+  '};',
+].join('\n');
+
+function criarRelogioWorker(): Worker | null {
+  try {
+    if (typeof Worker !== 'function' || typeof Blob !== 'function') return null;
+    const blob = new Blob([RELOGIO_WORKER_SRC], { type: 'text/javascript' });
+    const url = URL.createObjectURL(blob);
+    const worker = new Worker(url);
+    // Quando o worker ja arrancou, o script esta carregado e o URL pode sair.
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    return worker;
+  } catch {
+    return null;
+  }
+}
+
 type VideoComContador = HTMLVideoElement & {
   requestVideoFrameCallback?: (callback: () => void) => number;
   cancelVideoFrameCallback?: (handle: number) => void;
@@ -907,6 +961,8 @@ export function useStreamEngine({
   const handleLiveDropRef = useRef<(error: string | null) => void>(() => {});
   const recordedChunksRef = useRef<Blob[]>([]);
   const compositorTimerRef = useRef<number | null>(null);
+  // Relogio do compositor em Web Worker (quando o Worker existe).
+  const relogioWorkerRef = useRef<Worker | null>(null);
   // Faixa do canvas.captureStream(0): cada composicao pede uma imagem.
   const captureTrackRef = useRef<CanvasCaptureMediaStreamTrack | null>(null);
   const startedAtRef = useRef<number>(0);
@@ -1599,6 +1655,14 @@ export function useStreamEngine({
       window.clearTimeout(compositorTimerRef.current);
       compositorTimerRef.current = null;
     }
+    if (relogioWorkerRef.current) {
+      try {
+        relogioWorkerRef.current.terminate();
+      } catch {
+        // ignore
+      }
+      relogioWorkerRef.current = null;
+    }
     // Sem cena a correr nao ha contagem.
     waitingUntilRef.current = 0;
     // O proximo arranque desenha logo o primeiro quadro.
@@ -1619,7 +1683,6 @@ export function useStreamEngine({
       // Se um quadro atrasar mais do que um periodo, reancora para nao
       // disparar uma rajada de imagens seguidas.
       const frameMs = 1000 / Math.max(5, fps);
-      let nextAt = performance.now();
       const tick = () => {
         const agora = performance.now();
         const chave = chaveDaCena();
@@ -1637,14 +1700,57 @@ export function useStreamEngine({
         } else {
           enviarQuadroAtual();
         }
-        const now = performance.now();
-        nextAt += frameMs;
-        if (nextAt < now) nextAt = now + frameMs;
-        compositorTimerRef.current = window.setTimeout(tick, Math.max(0, nextAt - performance.now()));
       };
+
+      // Plano B: temporizador da janela com relogio absoluto.
+      let nextAt = performance.now();
+      const agendarJanela = () => {
+        nextAt += frameMs;
+        const now = performance.now();
+        if (nextAt < now) nextAt = now + frameMs;
+        compositorTimerRef.current = window.setTimeout(() => {
+          if (compositorTimerRef.current === null) return;
+          tick();
+          agendarJanela();
+        }, Math.max(0, nextAt - performance.now()));
+      };
+
+      // Plano A: relogio num Web Worker. O worker agenda o tick e so agenda o
+      // seguinte depois da confirmacao (ack) do painel.
+      const worker = criarRelogioWorker();
+      if (worker) {
+        relogioWorkerRef.current = worker;
+        worker.onmessage = () => {
+          if (relogioWorkerRef.current !== worker) return;
+          tick();
+          try {
+            worker.postMessage({ type: 'ack' });
+          } catch {
+            // ignore
+          }
+        };
+        worker.onerror = () => {
+          // Sem worker, o temporizador da janela assume o ritmo.
+          if (relogioWorkerRef.current !== worker) return;
+          try {
+            worker.terminate();
+          } catch {
+            // ignore
+          }
+          relogioWorkerRef.current = null;
+          nextAt = performance.now();
+          agendarJanela();
+        };
+        worker.postMessage({ type: 'start', fps });
+        onLog(`[CENA] Relogio de quadros: Web Worker (${Math.round(fps)} fps).`, 'info');
+        return;
+      }
+
+      onLog(`[CENA] Relogio de quadros: temporizador da janela (${Math.round(fps)} fps).`, 'info');
       tick();
+      agendarJanela();
     },
-    [chaveDaCena, drawCompositorFrame, enviarQuadroAtual, getConfig, stopCompositorLoop],
+    [chaveDaCena, drawCompositorFrame, enviarQuadroAtual, getConfig, onLog, stopCompositorLoop],
   );
 
   const stopWebcamStream = useCallback(() => {
@@ -2567,6 +2673,25 @@ export function useStreamEngine({
     }
     const totais = somarLigacoes(statsLigacoes);
 
+    // O que a fonte e a webcam entregavam mesmo no fim da live. Vai para o
+    // resumo, para comparar com o que foi pedido no perfil.
+    const infoEcra =
+      screenVideoRef.current && screenVideoRef.current.videoWidth > 0
+        ? descreverCaptura(
+            screenStreamRef.current?.getVideoTracks()[0]?.getSettings(),
+            screenVideoRef.current.videoWidth,
+            screenVideoRef.current.videoHeight,
+          )
+        : '';
+    const infoWebcam =
+      cfg.webcam_enabled && webcamVideoRef.current && webcamVideoRef.current.videoWidth > 0
+        ? descreverCaptura(
+            webcamStreamRef.current?.getVideoTracks()[0]?.getSettings(),
+            webcamVideoRef.current.videoWidth,
+            webcamVideoRef.current.videoHeight,
+          )
+        : '';
+
     stopCompositorLoop();
     releaseCaptureStreams();
     combinedStreamRef.current = null;
@@ -2611,6 +2736,8 @@ export function useStreamEngine({
       const partes = [
         formatarDuracao(segundos),
         `captura ${fpsMedio.toFixed(1)} fps`,
+        ...(infoEcra ? [`fonte ${infoEcra}`] : []),
+        ...(infoWebcam ? [`webcam ${infoWebcam}`] : []),
         fpsDoEnvio === null ? 'envio sem dados de fps' : `envio ${fpsDoEnvio.toFixed(1)} fps`,
         `${Math.round(kbpsMedio)} kbps`,
         `${soma.lost} quedas de imagem`,

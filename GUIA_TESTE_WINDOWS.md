@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.42 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.43 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.42** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.43** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -197,6 +197,8 @@ Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o r
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
+O ritmo dos quadros vem de um relógio num Web Worker: o worker agenda cada tick com um relógio absoluto e só agenda o seguinte depois de o painel confirmar o anterior. Uma pausa do painel não junta ticks em rajada e o ritmo não depende do temporizador da janela. No arranque da cena a consola mostra `[CENA] Relogio de quadros: Web Worker (60 fps).` (ou `(15 fps)` na pré-visualização). Sem Web Worker, mostra `[CENA] Relogio de quadros: temporizador da janela (60 fps).` e o ritmo continua com o temporizador da janela.
+
 Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro. Os quadros continuam a sair para o codificador à taxa do perfil (30 ou 60 fps), por isso o envio e o resumo ficam iguais. Quando chega imagem nova do ecrã ou da webcam, a cena é composta outra vez. O banner de alerta, a contagem da cena de espera, o relógio do overlay e as mudanças de configuração também redesenham a cena. No resumo no fim da live, `quadros desenhados` fica muito abaixo de `quadros enviados` com a cena parada (veja a secção 8).
 
 ### Níveis e volumes
@@ -327,9 +329,10 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 
 Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel, ligações sem recodificar, ligações recodificadas, imagens repetidas pelo FFmpeg e código de saída do FFmpeg. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação, e as imagens repetidas e o total de frames são somados.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 0, FFmpeg repetiu 34 imagens (0.1%). FFmpeg: codigo 0`
-- Com reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 0, FFmpeg repetiu 34 imagens (0.1%). FFmpeg: codigo 0`
+- Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
 - `codec do painel` é o formato que o painel entrega ao servidor. `video/webm;codecs=h264,opus` é o melhor caso: o painel usa H.264 e o FFmpeg pode copiar o vídeo sem recodificar. Se aparecer `predefinido do navegador`, o painel não escolheu formato. Se aparecer `vp8` ou `vp9`, o FFmpeg tem de recodificar sempre e o CPU sobe.
+- `fonte 1920x1080 a 60 fps` é o tamanho e os fps que a captura do ecrã entregou mesmo no fim da live. `webcam 640x360 a 30 fps` aparece quando a webcam está ligada. São os mesmos valores das linhas `[CAPTURA] Ecra real:` e `[WEBCAM] Captura real:` no início. Se `fonte` não aparecer, a live não tinha imagem de ecrã captada.
 - `ligacoes sem recodificar N` conta as ligações em que o FFmpeg fez `-c:v copy` (só remux, sem descodificar nem codificar vídeo). `ligacoes recodificadas M` conta as que voltaram a codificar; quando M é maior que 0, o resumo mostra entre parênteses o último codificador usado (ex.: `h264_nvenc` ou `libx264`). Se todas as ligações forem sem recodificar, está no melhor caminho. Se houver recodificadas, veja a consola: a linha `[LIVE] Video: recodificar (<motivo>).` diz porquê.
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
 - O resumo não menciona nenhum ficheiro; a live não grava no disco.
@@ -354,8 +357,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.42. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.42).`
+- `[UPDATE] Versao nova disponivel: 1.2.43. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.43).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -365,9 +368,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.42...`
-- `[UPDATE] Versao 1.2.42 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.42. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.43...`
+- `[UPDATE] Versao 1.2.43 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.43. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
