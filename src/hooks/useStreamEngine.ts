@@ -2748,13 +2748,19 @@ export function useStreamEngine({
         `ligacoes recodificadas ${totais.recodificadas}${
           totais.recodificadas > 0 && totais.codificador ? ` (${totais.codificador})` : ''
         }`,
-        repetidas === null
-          ? 'FFmpeg sem contagem de imagens repetidas'
-          : percentualRepetidas === null
-            ? `FFmpeg repetiu ${repetidas} imagens`
-            : percentualRepetidas > 1
-              ? `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
-              : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
+        // Imagens repetidas so existem quando o FFmpeg recodifica. No remux
+        // (-c:v copy) os quadros seguem tal e qual: a linha sai do resumo.
+        ...(totais.recodificadas > 0
+          ? [
+              repetidas === null
+                ? 'FFmpeg sem contagem de imagens repetidas'
+                : percentualRepetidas === null
+                  ? `FFmpeg repetiu ${repetidas} imagens`
+                  : percentualRepetidas > 1
+                    ? `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
+                    : `FFmpeg repetiu ${repetidas} imagens (${percentualRepetidas.toFixed(1)}%)`,
+            ]
+          : []),
       ];
       if (totais.total > 1) {
         const reconexoes = totais.total - 1;

@@ -1463,14 +1463,17 @@ async function createAppServer(): Promise<void> {
       }
       // O codigo do FFmpeg vai no fim: o painel mostra-o no resumo da live.
       // O fps real e os frames repetidos tambem vao, para confirmar fluidez.
+      // No remux (-c:v copy) nao ha imagens repetidas nem frames do
+      // codificador: os valores do progresso nao existem e vao null, para o
+      // resumo nao mostrar uma contagem sem sentido.
       send({
         type: 'end',
         ok,
         ...(ok ? {} : { error: detail || 'O FFmpeg terminou.' }),
         code: diagnostico.endCode,
         fps: fpsFinal,
-        dupFrames: framesRepetidos,
-        outFrames: framesSaida,
+        dupFrames: video.copy ? null : framesRepetidos,
+        outFrames: video.copy ? null : framesSaida,
         encoderFailed: hardwareFailed,
         decodeFailed,
         copyFailed,
