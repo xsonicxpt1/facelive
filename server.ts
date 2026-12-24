@@ -29,6 +29,7 @@ const RESOLUTIONS: Record<
 > = {
   '720p 30fps (2500 kbps)': { width: 1280, height: 720, fps: 30, bitrate: 2500, gop: 60, font: 34 },
   '720p 60fps (3500 kbps)': { width: 1280, height: 720, fps: 60, bitrate: 3500, gop: 120, font: 34 },
+  '1080p 30fps (4000 kbps)': { width: 1920, height: 1080, fps: 30, bitrate: 4000, gop: 60, font: 46 },
   '1080p 60fps (4500 kbps)': { width: 1920, height: 1080, fps: 60, bitrate: 4500, gop: 120, font: 46 },
 };
 
