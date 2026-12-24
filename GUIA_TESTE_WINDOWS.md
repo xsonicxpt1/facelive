@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.47 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.48 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.47** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.48** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -187,11 +187,13 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 ### Qualidade e codificador
 
 - **Qualidade**: `720p 30fps (2500 kbps)`, `720p 60fps (3500 kbps)`, `1080p 30fps (4000 kbps)` ou `1080p 60fps (4500 kbps)`.
-- **Codificador de hardware**: `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)` ou `CPU (libx264)`.
+- **Captura limitada ao perfil**: o ecrã é pedido com a largura, a altura e os fps do perfil em `max` e `ideal`, e o limite é reaplicado na faixa de vídeo. Um monitor 4K ou a 144 Hz não entrega mais imagem do que a live precisa. A consola mostra `[CAPTURA] Ecra real: ... (pedido ...)` para confirmar. Se o Windows recusar o limite, aparece `[CAPTURA] Nao foi possivel limitar a captura ao perfil: ...` e a composição continua a encolher o quadro.
+- **Codificador de hardware**: `Automatico (NVENC, AMF, QSV, CPU)` (predefinido), `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)`, `Intel QuickSync (h264_qsv)` ou `CPU (libx264)`.
+- No modo automático, o programa testa **NVENC**, depois **AMF**, depois **QSV** e, se nenhum funcionar, usa **CPU (libx264)**. Se escolher um codificador à mão, esse é testado primeiro; se falhar, tenta os outros de hardware e só depois o CPU.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
 - Na live, o painel usa primeiro **H.264** (encoder de hardware no Windows) e so cai para **VP8** se o sistema nao suportar H.264. A consola mostra `[LIVE] Codec do painel: ...`. Com H.264 na resolução e bitrate pedidos, o FFmpeg copia o vídeo sem recodificar (remux).
 
-Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, usa CPU (libx264) e avisa na consola. Se o hardware falhar a meio da live, a ligação seguinte usa CPU (libx264). Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e, se o hardware falhou, a ligação seguinte usa CPU (libx264). A ligação falhada conta no resumo.
+Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, avisa na consola e usa o seguinte da lista (NVENC, AMF, QSV, por fim CPU libx264). Se o hardware falhar a meio da live, a ligação seguinte escolhe outro codificador. Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e a ligação seguinte escolhe outro codificador. A ligação falhada conta no resumo.
 
 Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o resumo soma as ligações.
 
@@ -232,7 +234,7 @@ O espelho para o painel é leve: desenha num canvas de 480x270 e copia no máxim
 
 **Esperado no teste completo:** a consola mostra `[TESTE] FFmpeg OK: h264_nvenc em 800 ms (720p 60fps (3500 kbps)).` e o rodapé mostra `Tudo pronto: ambiente, '...' e 10 s de gravação (X MB).`
 
-Se o hardware falhar no teste, a consola mostra `[TESTE] O codificador '...' falhou no teste real. A usar CPU (libx264).` e o teste continua com CPU. Se o FFmpeg falhar mesmo com CPU, o teste para e mostra o erro.
+Se o codificador escolhido falhar no teste, a consola mostra `[TESTE] O codificador escolhido falhou no teste real. A usar h264_amf.` (ou outro da lista, ou `CPU (libx264)`) e o teste continua com esse codificador. Se o FFmpeg falhar mesmo com CPU, o teste para e mostra o erro.
 
 **Esperado no upload:** o rodapé mostra a velocidade medida e uma mensagem sobre a qualidade a usar.
 
@@ -319,7 +321,7 @@ Esta opção precisa da API ligada.
 - `[LIVE] Descodificacao do video: software (<motivo>).` — a descodificacao e feita no CPU. Motivos comuns: `o painel nao usa H.264`, `d3d11va indisponivel: ...`, `d3d11va so existe no Windows`, `d3d11va falhou numa ligacao anterior`.
 - `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
 
-Se o teste do codificador falhar, aparece `[LIVE] Teste do FFmpeg antes da live: h264_nvenc falhou; usar CPU (libx264).` e a live arranca com CPU.
+Se o primeiro codificador falhar, aparece `[LIVE] Teste do FFmpeg antes da live: h264_nvenc falhou; usar h264_amf.` (ou o seguinte que funcionar, até `CPU (libx264)`) e a live arranca com esse codificador. A consola mostra também `[LIVE] O codificador escolhido falhou. Usei ...`.
 
 O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave aparece como `***` na consola.
 
@@ -339,7 +341,7 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - No remux (`-c:v copy`) o FFmpeg não informa fps nem frames. A app conta os quadros de vídeo do WebM que o painel envia e divide-os pelo tempo de saída que o FFmpeg escreve. O resumo mostra o fps real do envio também no remux (ex.: `envio 29.7 fps`), sem mudar a cópia (`-c:v copy`).
 - No remux (`-c:v copy`) a cópia não repete imagens: o resumo não mostra `FFmpeg repetiu ...`. As imagens repetidas só aparecem quando há ligações recodificadas, e contam apenas essas ligações.
 - Se o FFmpeg não enviar progresso, ou se o WebM não puder ser lido, o resumo mostra `envio sem dados de fps`. Numa ligação recodificada sem dados de progresso, mostra também `FFmpeg sem contagem de imagens repetidas`.
-- Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).` e a ligação seguinte já usa CPU.
+- Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes escolhem outro codificador.` e a ligação seguinte escolhe outro codificador (o seguinte de NVENC, AMF, QSV ou CPU).
 - Se a descodificação por hardware falhar (no arranque ou a meio), a consola mostra `[LIVE] A descodificacao por hardware (d3d11va) falhou. As proximas ligacoes usam software.` e a ligação seguinte usa software.
 - Se a cópia direta do H.264 falhar (no arranque ou a meio), a consola mostra `[LIVE] A copia direta do H.264 falhou. As proximas ligacoes recodificam.` e a ligação seguinte recodifica o vídeo.
 
@@ -359,8 +361,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.47. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.47).`
+- `[UPDATE] Versao nova disponivel: 1.2.48. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.48).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -370,9 +372,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.47...`
-- `[UPDATE] Versao 1.2.47 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.47. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.48...`
+- `[UPDATE] Versao 1.2.48 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.48. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -403,7 +405,7 @@ O atalho **F9** inicia ou para a live quando a janela está focada.
 - **Stream Key inválida:** copie a chave outra vez. Não use a URL completa.
 - **FFmpeg nao encontrado:** use o zip portátil mais recente. O FFmpeg vai em `resources\ffmpeg.exe`.
 - **Connection refused / timeout:** confirme a internet. O Facebook usa a porta 443.
-- **Codificador falhou:** o programa testa o codificador antes da live e muda para CPU sozinho. Se o hardware falhar a meio, a ligação seguinte usa CPU. Se o teste falhar mesmo com CPU, use o zip portátil para ter o FFmpeg incluído.
+- **Codificador falhou:** o programa testa o codificador antes da live e escolhe outro sozinho (NVENC, AMF, QSV e por fim CPU). Se o hardware falhar a meio, a ligação seguinte escolhe outro codificador. Se o teste falhar mesmo com CPU, use o zip portátil para ter o FFmpeg incluído.
 - **"Nao foi possivel falar com o servidor local" ou "nao abriu o envio em 25 s":** a app faz uma tentativa de envio. Se falhar, veja a consola:
   - `[LIVE] Envio recusado antes de comecar: <motivo> (<ms> ms)` mostra o erro e quanto tempo durou o pedido.
   - `[LIVE] Servidor local ... em /api/health` mostra se o servidor local responde.
@@ -447,7 +449,7 @@ Os atalhos só funcionam com a janela focada.
 - **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
 - **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
 - **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
-- **O processador fica a 100%:** escolha **NVIDIA NVENC** ou **AMD AMF**. Se falhar, o programa usa o CPU. Confirme na consola que `[LIVE] Codec do painel:` mostra `h264`; se mostrar `vp8`, o H.264 nao esta disponivel neste Windows. Para saber onde esta o peso, veja a secao 13.
+- **O processador fica a 100%:** deixe o codificador em **Automatico (NVENC, AMF, QSV, CPU)**: o programa testa NVENC, AMF e QSV antes de usar o CPU. Confirme na consola que `[LIVE] Codec do painel:` mostra `h264`; se mostrar `vp8`, o H.264 nao esta disponivel neste Windows. Para saber onde esta o peso, veja a secao 13.
 - **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.22 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
 
 ## 12. Áudio do Windows
@@ -472,7 +474,8 @@ Com **Incluir áudio do sistema** marcado, a app pede o áudio do sistema na mes
 - `[CAPTURA] Audio do sistema ligado em separado (<nome>).` — a segunda captura trouxe o loopback e é essa a faixa usada no mixer. `<nome>` é o nome da faixa ou `loopback`.
 - `[CAPTURA] O Windows nao entregou audio do sistema. Verifique a saida de som e o modo exclusivo.` — a segunda captura também não trouxe áudio. Reveja os pontos 1 a 6.
 - `[CAPTURA] Nao foi possivel capturar o audio do sistema: <erro>` — mostra o erro do Windows.
-- `[CAPTURA] Ecra real: 1920x1080 a 30 fps (pedido 1280x720 a 60 fps).` — mostra o tamanho e os fps que a captura entrega mesmo, ao lado do que foi pedido no perfil. Se o tamanho real for maior do que o pedido, a captura vem acima da saída e cada quadro e encolhido na composição: compare com o CPU no `medir_cpu.ps1` (`App: GPU` e `App: renderer`).
+- `[CAPTURA] Ecra real: 1280x720 a 60 fps (pedido 1280x720 a 60 fps).` — mostra o tamanho e os fps que a captura entrega mesmo, ao lado do que foi pedido no perfil. A app pede o perfil com `max` e `ideal` e reaplica o limite na faixa de vídeo, por isso o valor real não deve passar o pedido. Se passar (por exemplo, o Windows ignorou o limite), cada quadro é encolhido na composição: compare com o CPU no `medir_cpu.ps1` (`App: GPU` e `App: renderer`).
+- `[CAPTURA] Nao foi possivel limitar a captura ao perfil: <erro>` — o Windows recusou o limite na faixa de vídeo. A captura continua e a composição encolhe o quadro.
 - `[WEBCAM] Captura real: 640x480 a 30 fps (pedido 640x360 a 30 fps).` — mostra o que a webcam entrega. A app pede 640x360 a 30 fps; muitas câmaras entregam 640x480 (4:3). Se aparecer 1280x720 ou 1920x1080, a câmara ignorou o pedido.
 
 Com som a tocar, a barra **Jogo / sistema** em **Níveis e volumes** deve mexer. Se ficar a zero, confira primeiro o dispositivo predefinido e o modo exclusivo.

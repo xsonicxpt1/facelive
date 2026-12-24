@@ -1,7 +1,7 @@
 import type { OverlayPresetId } from '../utils/overlayPresets';
 
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.2.47';
+export const APP_VERSION = '1.2.48';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
@@ -36,11 +36,13 @@ export const RESOLUTIONS: Record<string, ResolutionProfile> = {
 export const DEFAULT_RESOLUTION = '720p 60fps (3500 kbps)';
 
 export const ENCODERS: Record<string, string> = {
+  'Automatico (NVENC, AMF, QSV, CPU)': 'auto',
   'NVIDIA NVENC (h264_nvenc)': 'nvenc',
   'AMD AMF (h264_amf)': 'amf',
+  'Intel QuickSync (h264_qsv)': 'qsv',
   'CPU (libx264)': 'x264',
 };
-export const DEFAULT_ENCODER = 'NVIDIA NVENC (h264_nvenc)';
+export const DEFAULT_ENCODER = 'Automatico (NVENC, AMF, QSV, CPU)';
 
 export const WEBCAM_POSITIONS = [
   'Canto Inferior Direito',

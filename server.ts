@@ -34,10 +34,21 @@ const RESOLUTIONS: Record<
 };
 
 const ENCODER_CODECS: Record<string, string> = {
+  'Automatico (NVENC, AMF, QSV, CPU)': 'auto',
   'NVIDIA NVENC (h264_nvenc)': 'h264_nvenc',
   'AMD AMF (h264_amf)': 'h264_amf',
+  'Intel QuickSync (h264_qsv)': 'h264_qsv',
   'CPU (libx264)': 'libx264',
 };
+
+// Ordem da escolha automatica: hardware por esta ordem, CPU no fim.
+const ENCODERS_HARDWARE = ['h264_nvenc', 'h264_amf', 'h264_qsv'];
+const ORDEM_AUTO = [...ENCODERS_HARDWARE, 'libx264'];
+
+// Codificador pedido pelo painel. Sem valor ou desconhecido: automatico.
+function codecPedido(valor: unknown): string {
+  return ENCODER_CODECS[String(valor || '')] || 'auto';
+}
 
 const RTMPS_BASE = (
   process.env.FBLIVE_RTMPS_BASE || 'rtmps://live-api-s.facebook.com:443/rtmp'
@@ -148,11 +159,15 @@ function buildVideoEncoderArgs(codec: string): string[] {
   if (codec === 'h264_amf') {
     return ['-c:v', 'h264_amf', '-quality', 'speed'];
   }
+  if (codec === 'h264_qsv') {
+    // Preset rapido e sem lookahead: mais fluido em jogos.
+    return ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-look_ahead', '0'];
+  }
   return ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency'];
 }
 
 function ehCodificadorHardware(codec: string): boolean {
-  return codec === 'h264_nvenc' || codec === 'h264_amf';
+  return ENCODERS_HARDWARE.includes(codec);
 }
 
 // Erros do proprio codificador de hardware. Falhas de rede ou da Stream Key
@@ -161,6 +176,11 @@ function erroDeCodificadorHardware(codec: string, stderr: string): boolean {
   if (!ehCodificadorHardware(codec)) return false;
   if (codec === 'h264_nvenc') {
     return /(nvenc|cuda|nvcuda|openencodesession|no capable devices|encoder.*(error|failed)|(error|failed).*encoder)/i.test(
+      stderr,
+    );
+  }
+  if (codec === 'h264_qsv') {
+    return /(h264_qsv|\bqsv\b|libmfx|onevpl|\bmfx\b|encoder.*(error|failed)|(error|failed).*encoder)/i.test(
       stderr,
     );
   }
@@ -271,36 +291,40 @@ async function testEncoder(codec: string, profile: EncoderProfile): Promise<Enco
   return result;
 }
 
+// Escolhe o codificador pelo caminho real. Automatico: NVENC, AMF, QSV e,
+// por fim, libx264. Com um codificador pedido a mao, esse vem primeiro; se
+// falhar, tenta os outros de hardware e so depois o CPU. O teste fica em
+// cache, por isso a escolha nao atrasa a reconexao.
 async function resolveEncoder(requested: string, profile: EncoderProfile): Promise<ResolvedEncoder> {
-  const target = await testEncoder(requested, profile);
-  if (target.ok) {
-    return { codec: requested, requested, fallback: false, testMs: target.ms, error: '' };
-  }
-  if (requested === 'libx264') {
-    return {
-      codec: '',
-      requested,
-      fallback: false,
-      testMs: target.ms,
-      error: `CPU (libx264): ${target.error}`,
-    };
-  }
-  const cpu = await testEncoder('libx264', profile);
-  if (cpu.ok) {
-    return {
-      codec: 'libx264',
-      requested,
-      fallback: true,
-      testMs: target.ms + cpu.ms,
-      error: target.error,
-    };
+  const candidatos =
+    requested === 'libx264'
+      ? ['libx264']
+      : requested !== 'auto' && ENCODERS_HARDWARE.includes(requested)
+        ? [requested, ...ENCODERS_HARDWARE.filter((codec) => codec !== requested), 'libx264']
+        : ORDEM_AUTO;
+  const preferido = candidatos[0];
+  const erros: string[] = [];
+  let testMs = 0;
+  for (const codec of candidatos) {
+    const resultado = await testEncoder(codec, profile);
+    testMs += resultado.ms;
+    if (resultado.ok) {
+      return {
+        codec,
+        requested: preferido,
+        fallback: codec !== preferido,
+        testMs,
+        error: erros.join('; '),
+      };
+    }
+    erros.push(`${codec === 'libx264' ? 'CPU (libx264)' : codec}: ${resultado.error}`);
   }
   return {
     codec: '',
-    requested,
+    requested: preferido,
     fallback: false,
-    testMs: target.ms + cpu.ms,
-    error: `${requested}: ${target.error}; CPU (libx264): ${cpu.error}`,
+    testMs,
+    error: erros.join('; '),
   };
 }
 
@@ -1295,7 +1319,7 @@ async function createAppServer(): Promise<void> {
 
     const resolutionKey = String(req.query.resolution || '');
     const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
-    const requested = ENCODER_CODECS[String(req.query.encoder || '')] || 'libx264';
+    const requested = codecPedido(req.query.encoder);
     const escolhido = await resolveEncoder(requested, profile);
     const codec = escolhido.codec;
     if (!codec) {
@@ -1577,6 +1601,7 @@ async function createAppServer(): Promise<void> {
   // outra vez sem ficar presa.
   app.post('/api/live/prepare', async (req: Request, res: Response) => {
     const body = (req.body || {}) as { key?: string; resolution?: string; encoder?: string };
+    const requested = codecPedido(body.encoder);
     const key = String(body.key || '').trim();
     if (!LIVE_KEY_RE.test(key)) {
       res.status(400).json({ ok: false, error: 'Stream Key invalida.' });
@@ -1598,7 +1623,6 @@ async function createAppServer(): Promise<void> {
 
     const resolutionKey = String(body.resolution || '');
     const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
-    const requested = ENCODER_CODECS[String(body.encoder || '')] || 'libx264';
     const escolhido = await resolveEncoder(requested, profile);
     if (!escolhido.codec) {
       res.status(503).json({
@@ -1622,9 +1646,9 @@ async function createAppServer(): Promise<void> {
   // O botao "Testar tudo" usa este pedido antes dos 10 s de gravacao.
   app.post('/api/live/check', async (req: Request, res: Response) => {
     const body = (req.body || {}) as { resolution?: string; encoder?: string };
+    const requested = codecPedido(body.encoder);
     const resolutionKey = String(body.resolution || '');
     const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
-    const requested = ENCODER_CODECS[String(body.encoder || '')] || 'libx264';
     const escolhido = await resolveEncoder(requested, profile);
     if (!escolhido.codec) {
       res.status(503).json({
@@ -2024,8 +2048,9 @@ async function createAppServer(): Promise<void> {
     const cfg = (req.body || {}) as Record<string, unknown>;
     const resolutionKey = String(cfg.resolution || '720p 60fps (3500 kbps)');
     const profile = RESOLUTIONS[resolutionKey] || RESOLUTIONS['720p 60fps (3500 kbps)'];
-    const encoderName = String(cfg.encoder || 'NVIDIA NVENC (h264_nvenc)');
-    const codec = ENCODER_CODECS[encoderName] || 'libx264';
+    const encoderName = String(cfg.encoder || '');
+    const codecEscolhido = ENCODER_CODECS[encoderName] || 'auto';
+    const codec = codecEscolhido === 'auto' ? 'h264_nvenc' : codecEscolhido;
     const posKey = String(cfg.webcam_position || 'Canto Inferior Direito');
     const [posX, posY] = WEBCAM_POSITIONS[posKey] || WEBCAM_POSITIONS['Canto Inferior Direito'];
     const webcamEnabled = Boolean(cfg.webcam_enabled) && Boolean(cfg.webcam_device);

@@ -371,6 +371,41 @@ function descreverCaptura(
   return `${tamanho} a ${taxa}`;
 }
 
+// Limites de captura do perfil: max corta uma fonte maior (4K ou 144 Hz) e
+// ideal pede o tamanho certo. Usado no getDisplayMedia e no applyConstraints.
+function limitesDeCaptura(profile: ResolutionProfile): MediaTrackConstraints {
+  return {
+    frameRate: { max: profile.fps, ideal: profile.fps },
+    width: { max: profile.width, ideal: profile.width },
+    height: { max: profile.height, ideal: profile.height },
+  };
+}
+
+// Aplica os limites do perfil a faixa de video do ecra. Se o browser recusar,
+// avisa e a composicao continua a encolher o quadro.
+async function aplicarLimitesCaptura(
+  stream: MediaStream | null,
+  profile: ResolutionProfile,
+  onLog: (message: string, level?: LogLevel) => void,
+): Promise<boolean> {
+  const track = stream?.getVideoTracks()[0];
+  if (!track?.applyConstraints) return false;
+  try {
+    await track.applyConstraints(limitesDeCaptura(profile));
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    onLog(`[CAPTURA] Nao foi possivel limitar a captura ao perfil: ${msg}`, 'warning');
+    return false;
+  }
+}
+
+// Nome do codificador para a consola: o CPU fica com o nome completo.
+function nomeDoCodificador(codec: string): string {
+  if (!codec) return 'desconhecido';
+  return codec === 'libx264' ? 'CPU (libx264)' : codec;
+}
+
 // Duracao legivel no resumo: '5 min 12 s' ou '1 h 3 min 9 s'.
 function formatarDuracao(segundos: number): string {
   const h = Math.floor(segundos / 3600);
@@ -561,7 +596,7 @@ function openLiveSender(
     } | null;
     if (prepareData?.fallback) {
       callbacks.onLog(
-        `[LIVE] Teste do FFmpeg antes da live: ${prepareData.requestedEncoder || 'hardware'} falhou; usar CPU (libx264).`,
+        `[LIVE] Teste do FFmpeg antes da live: ${prepareData.requestedEncoder || 'hardware'} falhou; usar ${nomeDoCodificador(prepareData.encoder || '')}.`,
         'warning',
       );
     } else if (prepareData?.tested && prepareData.encoder) {
@@ -780,7 +815,7 @@ function openLiveSender(
             }
             if (event.fallback) {
               callbacks.onLog(
-                '[LIVE] O codificador escolhido falhou. Usei CPU (libx264).',
+                `[LIVE] O codificador escolhido falhou. Usei ${nomeDoCodificador(encoder)}.`,
                 'warning',
               );
             }
@@ -804,7 +839,7 @@ function openLiveSender(
             sendEndedAt = Date.now();
             if (event.encoderFailed) {
               callbacks.onLog(
-                '[LIVE] O codificador de hardware falhou. As proximas ligacoes usam CPU (libx264).',
+                '[LIVE] O codificador de hardware falhou. As proximas ligacoes escolhem outro codificador.',
                 'warning',
               );
             }
@@ -1944,16 +1979,15 @@ export function useStreamEngine({
 
       try {
         const profile = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+        // Limita a captura ao perfil logo na origem: max corta uma fonte maior
+        // (4K ou 144 Hz) e ideal pede o tamanho certo. Evita capturar e
+        // descodificar acima do que a live precisa, o que pesa no CPU.
         const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: profile.fps,
-            // Limita a captura a uma resolucao perto da saida. Evita capturar
-            // um ecra 4K quando a live e 720p/1080p, o que pesa no CPU.
-            width: { ideal: profile.width },
-            height: { ideal: profile.height },
-          },
+          video: limitesDeCaptura(profile),
           audio,
         });
+        // Reforca o limite na faixa de video, caso o seletor ignore o pedido.
+        await aplicarLimitesCaptura(displayStream, profile, onLog);
 
         stopSystemAudioStream();
         if (screenStreamRef.current) {
@@ -2456,6 +2490,11 @@ export function useStreamEngine({
         }
 
         const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+        // Se a captura veio da pre-visualizacao, volta a aplicar os limites do
+        // perfil que vai para o ar.
+        if (screenLive && screenStreamRef.current === keptScreen) {
+          await aplicarLimitesCaptura(screenStreamRef.current, profile, onLog);
+        }
 
         const canvas = getCompositorCanvas(profile.width, profile.height);
         // Captura explicita (taxa 0): o requestFrame em cada composicao
@@ -2896,7 +2935,7 @@ export function useStreamEngine({
       const encoderUsado = checkData.encoder;
       if (checkData.fallback) {
         onLog(
-          `[TESTE] O codificador '${cfg.encoder}' falhou no teste real. A usar CPU (libx264).`,
+          `[TESTE] O codificador escolhido falhou no teste real. A usar ${nomeDoCodificador(checkData.encoder || '')}.`,
           'warning',
         );
       } else {
