@@ -1,11 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// API minima para a janela escolher o ecra, a janela ou o jogo a capturar.
+// Medicao de CPU por parte da app durante a live.
 contextBridge.exposeInMainWorld('metrics', {
   start: () => ipcRenderer.invoke('metrics:cpu:start'),
   stop: () => ipcRenderer.invoke('metrics:cpu:stop'),
 });
 
+// API minima para a janela escolher o ecra, a janela ou o jogo a capturar.
 contextBridge.exposeInMainWorld('desktop', {
   listSources: () => ipcRenderer.invoke('desktop:list-sources'),
   selectSource: (id, withAudio) =>

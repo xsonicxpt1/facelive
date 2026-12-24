@@ -88,8 +88,20 @@ export interface LogsApi {
   copy: (text: string) => Promise<CopyLogResult>;
 }
 
+export interface CpuMedias {
+  painel: number | null;
+  gpu: number | null;
+  ffmpeg: number | null;
+}
+
+export interface MetricsApi {
+  start: () => Promise<boolean>;
+  stop: () => Promise<CpuMedias | null>;
+}
+
 declare global {
   interface Window {
+    metrics?: MetricsApi;
     desktop?: DesktopApi;
     secrets?: SecretStoreApi;
     updates?: UpdatesApi;

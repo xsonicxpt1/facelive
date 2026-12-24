@@ -296,20 +296,10 @@ function registerLogIpc() {
 
 function registerMetricsIpc() {
   ipcMain.handle('metrics:cpu:start', () => {
-    try {
-      iniciarAmostragemCpu();
-      return true;
-    } catch {
-      return false;
-    }
+    iniciarAmostragemCpu();
+    return true;
   });
-  ipcMain.handle('metrics:cpu:stop', () => {
-    try {
-      return pararAmostragemCpu();
-    } catch {
-      return null;
-    }
-  });
+  ipcMain.handle('metrics:cpu:stop', () => pararAmostragemCpu());
 }
 
 function registerCaptureIpc() {
@@ -335,14 +325,12 @@ let serverModule = null;
 // Amostragem de CPU por parte da app durante a live.
 let cpuSampling = null;
 
-function processadorLogico() {
-  const n = os.cpus().length;
-  return n > 0 ? n : 1;
+function media(lista) {
+  return lista.length > 0 ? lista.reduce((a, b) => a + b, 0) / lista.length : null;
 }
 
 // Tempo de CPU acumulado (segundos) de um processo por pid, em Windows/Linux.
 function cpuSegundosDoProcesso(pid) {
-  if (!pid) return null;
   if (process.platform === 'win32') {
     try {
       const out = execFileSync(
@@ -350,16 +338,15 @@ function cpuSegundosDoProcesso(pid) {
         ['process', 'where', `ProcessId=${pid}`, 'get', 'KernelModeTime,UserModeTime', '/value'],
         { timeout: 1000, windowsHide: true, encoding: 'utf8' },
       );
-      let kernel = 0;
-      let user = 0;
+      let total = 0;
       for (const linha of String(out).split(/\r?\n/)) {
-        const m = linha.match(/^(KernelModeTime|UserModeTime)\s*=\s*(\d+)/);
-        if (!m) continue;
-        if (m[1] === 'KernelModeTime') kernel = Number(m[2]);
-        else user = Number(m[2]);
+        const m = linha.match(/^(?:KernelModeTime|UserModeTime)\s*=\s*(\d+)/);
+        if (m) total += Number(m[1]);
       }
-      return (kernel + user) / 1e7;
+      // 100 nanossegundos por unidade.
+      return total / 1e7;
     } catch {
+      // wmic nao existe nas versoes recentes do Windows.
       try {
         const out = execFileSync(
           'powershell',
@@ -373,100 +360,67 @@ function cpuSegundosDoProcesso(pid) {
       }
     }
   }
-  if (process.platform === 'linux') {
-    try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
-      const partes = stat.trim().split(/\s+/);
-      const utime = Number(partes[13]);
-      const stime = Number(partes[14]);
-      if (!Number.isFinite(utime) || !Number.isFinite(stime)) return null;
-      return (utime + stime) / 100;
-    } catch {
-      return null;
-    }
+  try {
+    const partes = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').trim().split(/\s+/);
+    const segundos = (Number(partes[13]) + Number(partes[14])) / 100;
+    return Number.isFinite(segundos) ? segundos : null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function iniciarAmostragemCpu() {
-  if (cpuSampling) {
-    if (cpuSampling.timer) clearInterval(cpuSampling.timer);
-    cpuSampling = null;
-  }
+  if (cpuSampling?.timer) clearInterval(cpuSampling.timer);
   // Chamada de aquecimento: o percentCPUUsage e a media desde a chamada
   // anterior. A primeira leitura real fica no primeiro tick.
-  try {
-    app.getAppMetrics();
-  } catch {
-    // ignore
-  }
-  cpuSampling = {
-    timer: null,
-    amostras: { painel: [], gpu: [], ffmpeg: [] },
-    anteriorFfmpeg: null,
-  };
+  app.getAppMetrics();
+  const amostras = { painel: [], gpu: [], ffmpeg: [] };
+  let anteriorFfmpeg = null;
 
   const tick = () => {
-    if (!cpuSampling) return;
     try {
       const metricas = app.getAppMetrics();
-      let painel = 0;
-      let gpu = 0;
-      let temPainel = false;
-      let temGpu = false;
-      for (const m of metricas) {
-        if (m.type === 'Renderer') {
-          painel += Number(m.cpu?.percentCPUUsage || 0);
-          temPainel = true;
-        } else if (m.type === 'GPU') {
-          gpu += Number(m.cpu?.percentCPUUsage || 0);
-          temGpu = true;
-        }
-      }
-      if (temPainel) cpuSampling.amostras.painel.push(painel);
-      if (temGpu) cpuSampling.amostras.gpu.push(gpu);
+      const somar = (tipo) => {
+        const lista = metricas.filter((m) => m.type === tipo);
+        return lista.length
+          ? lista.reduce((soma, m) => soma + Number(m.cpu?.percentCPUUsage || 0), 0)
+          : null;
+      };
+      const painel = somar('Renderer');
+      if (painel !== null) amostras.painel.push(painel);
+      const gpu = somar('GPU');
+      if (gpu !== null) amostras.gpu.push(gpu);
     } catch {
       // ignore
     }
 
-    let pid = null;
-    try {
-      if (serverModule && typeof serverModule.getActiveLivePid === 'function') {
-        pid = serverModule.getActiveLivePid();
-      }
-    } catch {
-      pid = null;
+    const pid = serverModule?.getActiveLivePid?.() ?? null;
+    if (!pid) {
+      anteriorFfmpeg = null;
+      return;
     }
-    if (pid) {
-      const agora = Date.now();
-      const segundos = cpuSegundosDoProcesso(pid);
-      if (segundos !== null) {
-        if (cpuSampling.anteriorFfmpeg && cpuSampling.anteriorFfmpeg.pid === pid) {
-          const dCpu = segundos - cpuSampling.anteriorFfmpeg.cpu;
-          const dWall = (agora - cpuSampling.anteriorFfmpeg.wall) / 1000;
-          if (dWall > 0 && dCpu >= 0) {
-            const cores = processadorLogico();
-            const pct = (dCpu / dWall / cores) * 100;
-            cpuSampling.amostras.ffmpeg.push(Math.max(0, Math.min(100, pct)));
-          }
-        }
-        cpuSampling.anteriorFfmpeg = { pid, cpu: segundos, wall: agora };
+    const segundos = cpuSegundosDoProcesso(pid);
+    if (segundos === null) return;
+    const agora = Date.now();
+    if (anteriorFfmpeg && anteriorFfmpeg.pid === pid) {
+      const dWall = (agora - anteriorFfmpeg.wall) / 1000;
+      const dCpu = segundos - anteriorFfmpeg.cpu;
+      if (dWall > 0 && dCpu >= 0) {
+        const cores = Math.max(1, os.cpus().length);
+        amostras.ffmpeg.push(Math.min(100, (dCpu / dWall / cores) * 100));
       }
-    } else {
-      cpuSampling.anteriorFfmpeg = null;
     }
+    anteriorFfmpeg = { pid, cpu: segundos, wall: agora };
   };
 
-  cpuSampling.timer = setInterval(tick, 1000);
+  cpuSampling = { timer: setInterval(tick, 1000) };
 }
 
 function pararAmostragemCpu() {
   if (!cpuSampling) return null;
-  if (cpuSampling.timer) clearInterval(cpuSampling.timer);
-  const amostras = cpuSampling.amostras;
+  clearInterval(cpuSampling.timer);
+  const { amostras } = cpuSampling;
   cpuSampling = null;
-  const media = (lista) =>
-    lista.length > 0 ? lista.reduce((a, b) => a + b, 0) / lista.length : null;
   return {
     painel: media(amostras.painel),
     gpu: media(amostras.gpu),

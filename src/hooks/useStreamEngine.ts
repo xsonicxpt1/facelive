@@ -15,7 +15,7 @@ import {
   type StreamRunState,
   type StreamerConfig,
 } from '../types/streamer';
-import type { DesktopSource } from '../types/desktop';
+import type { CpuMedias, DesktopSource } from '../types/desktop';
 import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
 import { drawOverlayPresets } from '../utils/overlayPresets';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
@@ -59,6 +59,23 @@ function drawRoundedRectPath(
 }
 
 // Som enviado do painel para o servidor: 160 kbps Opus, estereo.
+// Medicao de CPU por parte da app: so existe no Electron.
+function iniciarMedicaoCpu() {
+  try {
+    window.metrics?.start?.();
+  } catch {
+    // ignore
+  }
+}
+
+async function pararMedicaoCpu(): Promise<CpuMedias | null> {
+  try {
+    return (await window.metrics?.stop?.()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 const AUDIO_BITRATE = 160_000;
 
 // Aviso de qualidade: bitrate e fps abaixo destes valores durante 20 s
@@ -2494,11 +2511,7 @@ export function useStreamEngine({
         );
 
         if (!fileMode) {
-          try {
-            (window as any).metrics?.start?.();
-          } catch {
-            // ignore
-          }
+          iniciarMedicaoCpu();
           liveStartingRef.current = true;
           pendingDropRef.current = null;
           const generation = ++liveGenerationRef.current;
@@ -2530,11 +2543,7 @@ export function useStreamEngine({
           } catch (err) {
             liveStartingRef.current = false;
             pendingDropRef.current = null;
-            try {
-              await (window as any).metrics?.stop?.();
-            } catch {
-              // ignore
-            }
+            await pararMedicaoCpu();
             if (stoppingRef.current) return false;
             const msg = err instanceof Error ? err.message : String(err);
             liveSenderRef.current = null;
@@ -2590,11 +2599,7 @@ export function useStreamEngine({
       } catch (err) {
         liveStartingRef.current = false;
         pendingDropRef.current = null;
-        try {
-          await (window as any).metrics?.stop?.();
-        } catch {
-          // ignore
-        }
+        await pararMedicaoCpu();
         const msg = err instanceof Error ? err.message : String(err);
         const failedSender = liveSenderRef.current;
         liveSenderRef.current = null;
@@ -2630,12 +2635,7 @@ export function useStreamEngine({
 
   const stopRecordingOrLive = useCallback(async () => {
     if (stoppingRef.current || runStateRef.current === 'stopped') return;
-    let cpuMedias: { painel: number | null; gpu: number | null; ffmpeg: number | null } | null = null;
-    try {
-      cpuMedias = await (window as any).metrics?.stop?.();
-    } catch {
-      cpuMedias = null;
-    }
+    const cpuMedias = await pararMedicaoCpu();
     stoppingRef.current = true;
 
     // Cancela esperas e tentativas de reconexao pendentes.
