@@ -1123,12 +1123,11 @@ function buildLiveArgs(
       '2',
     );
   } else {
-    // Se a fonte entregar menos imagens por segundo do que o perfil (jogo a
-    // 45 fps num perfil de 60, por exemplo), em CFR o FFmpeg repetia imagens
-    // para encher a taxa e codificava-as outra vez. Em passthrough os
-    // timestamps seguem como chegam: o envio sai com o fps real da fonte,
-    // sem imagens repetidas. Os keyframes continuam a cada 2 s de tempo real
-    // (o -g do codificador conta imagens e nao serve com taxas variaveis).
+    // Em passthrough os timestamps seguem como chegam: se a fonte entregar
+    // menos fps que o perfil, o FFmpeg envia so as imagens reais, sem repetir
+    // imagens para encher a taxa. Os keyframes ficam a cada 2 s de tempo
+    // real; o -g do codificador conta imagens e nao garante 2 s com taxas
+    // variaveis.
     args.push(
       '-fps_mode',
       'passthrough',

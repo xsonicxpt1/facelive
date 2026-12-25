@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.58 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.59 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.58** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.59** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -210,7 +210,7 @@ Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o r
 
 O FFmpeg lê o WebM do painel em pipe com `-analyzeduration 500000` e `-probesize 500000` (0,5 s e 500 KB), em vez dos 5 s e 5 MB por omissão. O cabeçalho e os primeiros quadros chegam nos primeiros blocos; assim o envio para o Facebook começa mais cedo no arranque e em cada reconexão. As duas opções valem para a entrada `pipe:0`, tanto na cópia direta como na recodificação.
 
-Na recodificação, o FFmpeg já não força CFR (`-r` + `-fps_mode cfr`). Usa `-fps_mode passthrough`, com os timestamps da entrada: se a fonte entregar menos fps que o perfil (por exemplo um jogo a 45 fps num perfil de 60), o FFmpeg não duplica imagens para chegar aos 60 e codifica só as imagens reais. Os keyframes continuam a cada 2 s (`-force_key_frames`). A captura do painel continua a limitar os fps máximos ao perfil.
+Na recodificação, o FFmpeg segue os timestamps da entrada (`-fps_mode passthrough`). Se a fonte entregar menos fps que o perfil (por exemplo um jogo a 45 fps num perfil de 60), envia só as imagens reais, sem duplicar imagens. Os keyframes ficam a cada 2 s de tempo real (`-force_key_frames`). Se a fonte entregar mais fps que o perfil (por exemplo 60 fps num perfil de 30), o FFmpeg não corta o excesso: o envio sai com o fps real da fonte. A captura do painel pede no máximo os fps do perfil (`frameRate.max`); o `getSettings().frameRate` é a taxa configurada na faixa, não uma contagem de quadros.
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
@@ -352,7 +352,7 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel com o diagnóstico de GPU e do codificador, caminho do painel (direto ou canvas), ligações sem recodificar, ligações recodificadas e código de saída do FFmpeg. As imagens repetidas só aparecem quando alguma ligação foi recodificada: no remux (`-c:v copy`) a cópia não repete imagens e essa parte não aparece no resumo. Na recodificação em VFR o `FFmpeg repetiu` deve ficar em 0; um valor alto quer dizer que o FFmpeg teve de repetir imagens. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação. As imagens repetidas e o total de frames contam apenas as ligações recodificadas.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel com o diagnóstico de GPU e do codificador, caminho do painel (direto ou canvas), ligações sem recodificar, ligações recodificadas e código de saída do FFmpeg. As imagens repetidas só aparecem quando alguma ligação foi recodificada: no remux (`-c:v copy`) a cópia não repete imagens e essa parte não aparece no resumo. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação. As imagens repetidas e o total de frames contam apenas as ligações recodificadas.
 
 - `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel direto (sem canvas), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 0. FFmpeg: codigo 0`
 - Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel direto (sem canvas), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
@@ -362,18 +362,18 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 - `aceleracao grafica` é o estado do Chromium: `ativa` (composição e canvas 2D na placa gráfica), `software` (os dois no CPU), `parcial` ou `desconhecida` (sem dados do Electron).
 - `H.264 por hardware` é o resultado do teste WebCodecs `prefer-hardware` para o perfil: `sim`, `nao` ou `indeterminado`.
 - Quando o codificador do painel está em software, ou a aceleração gráfica está em software/parcial, ou não há H.264 por hardware, o resumo mostra `AVISO: ... - veja a consola`. O detalhe está nas linhas `[GPU]` e `[LIVE] Codec do painel` no início da live.
-- `fonte 1920x1080 a 60 fps` é o tamanho e os fps que a captura do ecrã entregou mesmo no fim da live. `webcam 640x360 a 30 fps` aparece quando a webcam está ligada. São os mesmos valores das linhas `[CAPTURA] Ecra real:` e `[WEBCAM] Captura real:` no início. Se `fonte` não aparecer, a live não tinha imagem de ecrã captada.
+- `fonte 1920x1080 a 60 fps` mostra o tamanho do vídeo (real) e a taxa configurada na faixa (`getSettings().frameRate`, não uma contagem de quadros); um ecrã parado pode entregar menos quadros e a taxa mostrada continua a ser a configurada. `webcam 640x360 a 30 fps` aparece quando a webcam está ligada. São os mesmos valores das linhas `[CAPTURA] Ecra real:` e `[WEBCAM] Captura real:` no início. Se `fonte` não aparecer, a live não tinha imagem de ecrã captada.
 - `ligacoes sem recodificar N` conta as ligações em que o FFmpeg fez `-c:v copy` (só remux, sem descodificar nem codificar vídeo). `ligacoes recodificadas M` conta as que voltaram a codificar; quando M é maior que 0, o resumo mostra entre parênteses o último codificador usado (ex.: `h264_nvenc` ou `libx264`). Se todas as ligações forem sem recodificar, está no melhor caminho. Se houver recodificadas, veja a consola: a linha `[LIVE] Video: recodificar (<motivo>).` diz porquê.
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
 - O resumo não menciona nenhum ficheiro; a live não grava no disco.
 - No remux (`-c:v copy`) o FFmpeg não informa fps nem frames. A app conta os quadros de vídeo do WebM que o painel envia e divide-os pelo tempo de saída que o FFmpeg escreve. O resumo mostra o fps real do envio também no remux (ex.: `envio 29.7 fps`), sem mudar a cópia (`-c:v copy`).
-- No remux (`-c:v copy`) a cópia não repete imagens: o resumo não mostra `FFmpeg repetiu ...`. As imagens repetidas só aparecem quando há ligações recodificadas, e contam apenas essas ligações. Numa ligação recodificada com a fonte a menos fps que o perfil, o envio sai com o fps real da fonte e `FFmpeg repetiu` fica em 0.
+- No remux (`-c:v copy`) a cópia não repete imagens: o resumo não mostra `FFmpeg repetiu ...`. As imagens repetidas só aparecem quando há ligações recodificadas, e contam apenas essas ligações.
 - Se o FFmpeg não enviar progresso, ou se o WebM não puder ser lido, o resumo mostra `envio sem dados de fps`. Numa ligação recodificada sem dados de progresso, mostra também `FFmpeg sem contagem de imagens repetidas`.
 - Se o hardware falhar a meio da live, a consola mostra `[LIVE] O codificador de hardware falhou. As proximas ligacoes escolhem outro codificador.` e a ligação seguinte escolhe outro codificador (o seguinte de NVENC, AMF, QSV ou CPU).
 - Se a descodificação por hardware falhar (no arranque ou a meio), a consola mostra `[LIVE] A descodificacao por hardware (d3d11va) falhou. As proximas ligacoes usam software.` e a ligação seguinte usa software.
 - Se a cópia direta do H.264 falhar (no arranque ou a meio), a consola mostra `[LIVE] A copia direta do H.264 falhou. As proximas ligacoes recodificam.` e a ligação seguinte recodifica o vídeo.
 
-**Fps do envio** é a taxa que o FFmpeg escreveu (ou, no remux, os quadros de vídeo do WebM a dividir pelo tempo de saída). **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa nas ligações recodificadas; no remux a cópia não repete imagens e a linha não aparece. Com a recodificação em VFR (`-fps_mode passthrough`), o FFmpeg não repete imagens para encher a taxa do perfil: se a fonte entregar menos fps que o perfil, o envio sai com o fps real da fonte e `FFmpeg repetiu` fica em 0. A percentagem é sobre o total de frames das ligações recodificadas. Acima de 1%, o resumo mostra um aviso:
+**Fps do envio** é a taxa que o FFmpeg escreveu (ou, no remux, os quadros de vídeo do WebM a dividir pelo tempo de saída). **Imagens repetidas** é o número de frames que o FFmpeg repetiu para manter a taxa nas ligações recodificadas. No remux a linha não aparece; na recodificação o valor deve ficar em 0, porque o FFmpeg segue o fps real da fonte. A percentagem é sobre o total de frames das ligações recodificadas. Acima de 1%, o resumo mostra um aviso:
 
 - `FFmpeg repetiu 200 imagens (2.5%) - AVISO: acima de 1%, imagem pode ficar aos saltos`
 
@@ -389,8 +389,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.58. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.58).`
+- `[UPDATE] Versao nova disponivel: 1.2.59. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.59).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -400,9 +400,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.58...`
-- `[UPDATE] Versao 1.2.58 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.58. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.59...`
+- `[UPDATE] Versao 1.2.59 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.59. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
