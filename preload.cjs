@@ -28,7 +28,8 @@ contextBridge.exposeInMainWorld('updates', {
   updateNow: () => ipcRenderer.invoke('fblive:update-now'),
   tokenStatus: () => ipcRenderer.invoke('updates:get-token'),
   setToken: (token) => ipcRenderer.invoke('updates:set-token', String(token ?? '')),
-  // Diz ao processo principal se ha live, para ele nao abrir janelas por cima.
+  // Diz ao processo principal se ha live ou gravacao: ele nao abre janelas
+  // por cima e mantem o ecra ligado (bloqueio de energia).
   setActive: (ativa) => ipcRenderer.invoke('fblive:set-active', Boolean(ativa)),
   // Avisos da atualizacao para a consola.
   onEvent: (callback) => {

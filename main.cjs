@@ -6,6 +6,7 @@ const {
   dialog,
   ipcMain,
   net,
+  powerSaveBlocker,
   safeStorage,
   session,
   shell,
@@ -478,8 +479,36 @@ let verificacoesPedidasPeloPainel = 0;
 // por cima da janela: o aviso vai para a consola e a instalacao espera.
 let liveAtiva = false;
 
+// Bloqueio de energia do Windows durante a live e a gravacao: impede o ecra
+// de apagar e o PC de suspender, o que deixaria a captura preta ou parada.
+// 'prevent-display-sleep' mantem o ecra e o sistema ativos.
+let bloqueioEnergiaId = null;
+
+function atualizarBloqueioEnergia() {
+  if (liveAtiva && bloqueioEnergiaId === null) {
+    try {
+      bloqueioEnergiaId = powerSaveBlocker.start('prevent-display-sleep');
+      console.log(
+        '[ENERGIA] Bloqueio ativo: o ecra nao apaga e o PC nao suspende durante a live/gravacao.',
+      );
+    } catch (err) {
+      bloqueioEnergiaId = null;
+      console.log('[ENERGIA] Nao foi possivel impedir o ecra de apagar:', err && err.message);
+    }
+  } else if (!liveAtiva && bloqueioEnergiaId !== null) {
+    try {
+      powerSaveBlocker.stop(bloqueioEnergiaId);
+    } catch {
+      // ignore
+    }
+    bloqueioEnergiaId = null;
+    console.log('[ENERGIA] Bloqueio parado.');
+  }
+}
+
 ipcMain.handle('fblive:set-active', (_event, ativa) => {
   liveAtiva = Boolean(ativa);
+  atualizarBloqueioEnergia();
   return true;
 });
 
@@ -921,6 +950,17 @@ async function start() {
   // Ultimo passo: a janela ja existe para os avisos da atualizacao.
   iniciarAtualizacoes(window);
 }
+
+app.on('will-quit', () => {
+  if (bloqueioEnergiaId !== null) {
+    try {
+      powerSaveBlocker.stop(bloqueioEnergiaId);
+    } catch {
+      // ignore
+    }
+    bloqueioEnergiaId = null;
+  }
+});
 
 app.on('window-all-closed', () => app.quit());
 

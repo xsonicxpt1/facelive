@@ -207,7 +207,8 @@ export default function App() {
   );
 
   // Diz ao processo principal se ha live ou gravacao. Assim a atualizacao nao
-  // abre janelas por cima da transmissao e instala so ao fechar.
+  // abre janelas por cima da transmissao, a instalacao espera, e o processo
+  // principal mantem o ecra ligado e impede o PC de suspender durante a sessao.
   const temSessaoAtiva = engine.runState !== 'stopped';
   useEffect(() => {
     void window.updates?.setActive?.(temSessaoAtiva);
