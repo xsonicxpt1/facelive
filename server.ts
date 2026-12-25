@@ -1123,13 +1123,17 @@ function buildLiveArgs(
       '2',
     );
   } else {
-    // O WebM tem base de tempo 1/1000. Sem uma taxa de saida explicita, o
-    // FFmpeg assume 1000 fps e repete imagens. A taxa do perfil resolve isso.
+    // Se a fonte entregar menos imagens por segundo do que o perfil (jogo a
+    // 45 fps num perfil de 60, por exemplo), em CFR o FFmpeg repetia imagens
+    // para encher a taxa e codificava-as outra vez. Em passthrough os
+    // timestamps seguem como chegam: o envio sai com o fps real da fonte,
+    // sem imagens repetidas. Os keyframes continuam a cada 2 s de tempo real
+    // (o -g do codificador conta imagens e nao serve com taxas variaveis).
     args.push(
-      '-r',
-      String(profile.fps),
       '-fps_mode',
-      'cfr',
+      'passthrough',
+      '-force_key_frames',
+      'expr:gte(t,n_forced*2)',
       '-max_muxing_queue_size',
       '1024',
     );
