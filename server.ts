@@ -61,6 +61,12 @@ const ENCODER_TEST_TIMEOUT_MS = 8000;
 // tempo, a proxima live volta a testar o caminho real do codificador.
 const ENCODER_TEST_TTL_MS = 60_000;
 const ENCODER_TEST_FAIL_TTL_MS = 5 * 60_000;
+// Cache em disco dos testes de encoder: uma live seguinte, ou a app depois de
+// fechar, aproveita o resultado e nao volta a correr o FFmpeg de teste. Um
+// sucesso vale uma semana; uma falha vale um dia, para um driver novo ou
+// outra maquina voltar a ser testada.
+const ENCODER_DISK_TTL_OK_MS = 7 * 24 * 60 * 60_000;
+const ENCODER_DISK_TTL_FAIL_MS = 24 * 60 * 60_000;
 
 interface EncoderProfile {
   width: number;
@@ -90,6 +96,75 @@ interface ResolvedEncoder {
 // seguintes usam CPU sem esperar por outro teste.
 const encoderProbeCache = new Map<string, EncoderTestResult>();
 const encoderRuntimeFailures = new Set<string>();
+
+// Pasta de dados da app: o processo principal passa userData em
+// FBLIVE_USER_DATA. Sem ela (modo web no Windows), usa a pasta de dados do
+// Windows; noutros sistemas, uma pasta temporaria.
+function pastaDeDados(): string {
+  const doAmbiente = (process.env.FBLIVE_USER_DATA || '').trim();
+  if (doAmbiente) return doAmbiente;
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    return path.join(process.env.APPDATA, 'FB Live Streamer');
+  }
+  return path.join(os.tmpdir(), 'fb-live-streamer');
+}
+
+function ficheiroCacheEncoders(): string {
+  return path.join(pastaDeDados(), 'encoder-probes.json');
+}
+
+function validadeNoDisco(resultado: { ok: boolean }): number {
+  return resultado.ok ? ENCODER_DISK_TTL_OK_MS : ENCODER_DISK_TTL_FAIL_MS;
+}
+
+const encoderDiskCache = new Map<string, EncoderTestResult>();
+
+function carregarCacheEncodersDoDisco(): void {
+  try {
+    const bruto = fs.readFileSync(ficheiroCacheEncoders(), 'utf8');
+    const dados = JSON.parse(bruto) as { probes?: Record<string, unknown> };
+    const probes = dados && dados.probes && typeof dados.probes === 'object' ? dados.probes : {};
+    const agora = Date.now();
+    for (const [chave, valor] of Object.entries(probes)) {
+      if (!valor || typeof valor !== 'object') continue;
+      const v = valor as { ok?: unknown; ms?: unknown; error?: unknown; at?: unknown };
+      const at = Number(v.at);
+      const ok = Boolean(v.ok);
+      if (!Number.isFinite(at) || at <= 0) continue;
+      if (agora - at > validadeNoDisco({ ok })) continue;
+      encoderDiskCache.set(chave, {
+        ok,
+        ms: Number.isFinite(Number(v.ms)) ? Number(v.ms) : 0,
+        error: typeof v.error === 'string' ? v.error.slice(0, 220) : '',
+        at,
+      });
+    }
+  } catch {
+    // Sem ficheiro, ou ficheiro estragado: cache vazio.
+  }
+}
+
+function guardarCacheEncodersNoDisco(): void {
+  try {
+    fs.mkdirSync(pastaDeDados(), { recursive: true });
+    const agora = Date.now();
+    const probes: Record<string, EncoderTestResult> = {};
+    for (const [chave, valor] of encoderDiskCache) {
+      if (agora - valor.at <= validadeNoDisco(valor)) probes[chave] = valor;
+    }
+    const ficheiro = ficheiroCacheEncoders();
+    const temporario = `${ficheiro}.tmp`;
+    fs.writeFileSync(temporario, JSON.stringify({ version: 1, probes }, null, 2), 'utf8');
+    fs.renameSync(temporario, ficheiro);
+  } catch (err) {
+    console.log(
+      '[ENC] Nao foi possivel guardar o cache de testes:',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+carregarCacheEncodersDoDisco();
 // Descodificacao por hardware do H.264 que vem do painel (Windows). O teste
 // fica em cache e, se o d3d11va falhar a meio de uma live, as ligacoes
 // seguintes usam software.
@@ -223,7 +298,11 @@ function encoderErrorDetail(err: unknown): string {
 
 // Testa o caminho real do FFmpeg antes da live: tamanho, fps, bitrate, som
 // AAC e mux FLV iguais aos da transmissao, so com imagem de teste e sem RTMPS.
-async function testEncoder(codec: string, profile: EncoderProfile): Promise<EncoderTestResult> {
+async function testEncoder(
+  codec: string,
+  profile: EncoderProfile,
+  ignorarFalhaNoDisco = false,
+): Promise<EncoderTestResult> {
   if (encoderRuntimeFailures.has(codec)) {
     return {
       ok: false,
@@ -239,6 +318,17 @@ async function testEncoder(codec: string, profile: EncoderProfile): Promise<Enco
     if (Date.now() - cached.at <= validade) {
       return cached;
     }
+  }
+  // Cache em disco: evita repetir o mesmo teste em cada live. Uma falha
+  // guardada e ignorada no codificador pedido a mao, para o teste poder
+  // voltar a ser feito depois de atualizar o driver.
+  const doDisco = encoderDiskCache.get(cacheKey);
+  if (
+    doDisco &&
+    Date.now() - doDisco.at <= validadeNoDisco(doDisco) &&
+    !(ignorarFalhaNoDisco && !doDisco.ok)
+  ) {
+    return doDisco;
   }
 
   const startedAt = Date.now();
@@ -306,13 +396,16 @@ async function testEncoder(codec: string, profile: EncoderProfile): Promise<Enco
     }
   }
   encoderProbeCache.set(cacheKey, result);
+  encoderDiskCache.set(cacheKey, result);
+  guardarCacheEncodersNoDisco();
   return result;
 }
 
 // Escolhe o codificador pelo caminho real. Automatico: NVENC, AMF, QSV e,
 // por fim, libx264. Com um codificador pedido a mao, esse vem primeiro; se
 // falhar, tenta os outros de hardware e so depois o CPU. O teste fica em
-// cache, por isso a escolha nao atrasa a reconexao.
+// cache em memoria e em disco, por isso a escolha nao atrasa a reconexao nem
+// as lives seguintes.
 async function resolveEncoder(requested: string, profile: EncoderProfile): Promise<ResolvedEncoder> {
   const candidatos =
     requested === 'libx264'
@@ -324,7 +417,13 @@ async function resolveEncoder(requested: string, profile: EncoderProfile): Promi
   const erros: string[] = [];
   let testMs = 0;
   for (const codec of candidatos) {
-    const resultado = await testEncoder(codec, profile);
+    // Com um codificador pedido a mao, uma falha guardada no disco nao conta:
+    // o teste e feito outra vez (por exemplo depois de atualizar o driver).
+    const resultado = await testEncoder(
+      codec,
+      profile,
+      requested !== 'auto' && codec === requested,
+    );
     testMs += resultado.ms;
     if (resultado.ok) {
       return {

@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.56 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.57 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.56** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.57** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -203,6 +203,8 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 - Um banner de alerta que apareça durante uma live em caminho direto não entra na imagem; a consola avisa `[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas).` Com alertas automáticos da API ligados, o painel mantém o canvas.
 
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, avisa na consola e usa o seguinte da lista (NVENC, AMF, QSV, por fim CPU libx264). Se o hardware falhar a meio da live, a ligação seguinte escolhe outro codificador. Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e a ligação seguinte escolhe outro codificador. A ligação falhada conta no resumo.
+
+O resultado de cada teste de codificador fica guardado em `encoder-probes.json`, na pasta de dados da app (`%APPDATA%\react-example` no Windows), por codificador e perfil. Um sucesso vale 7 dias e uma falha vale 1 dia; nas lives seguintes dentro desse prazo o FFmpeg de teste não volta a correr para esse codificador e perfil. Uma falha durante uma transmissão não vai para o disco. Se escolher um codificador a mão, uma falha guardada é ignorada e o teste é feito outra vez (por exemplo depois de atualizar o driver). Apagar o ficheiro força novos testes.
 
 Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o resumo soma as ligações.
 
@@ -385,8 +387,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.56. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.56).`
+- `[UPDATE] Versao nova disponivel: 1.2.57. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.57).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -396,9 +398,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.56...`
-- `[UPDATE] Versao 1.2.56 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.56. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.57...`
+- `[UPDATE] Versao 1.2.57 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.57. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -551,3 +553,4 @@ Notas:
 16. Durante a live no Windows, a consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` e `Get-Process ffmpeg | Select-Object PriorityClass` (PowerShell) mostra `BelowNormal`. Depois de parar a live, o processo `ffmpeg` termina.
 17. O resumo no fim mostra `CPU painel`, `CPU GPU` e `CPU FFmpeg`. Durante a live, o Gestor de Tarefas nao mostra um `WMIC.exe` nem um `powershell.exe` novo a cada segundo: no maximo um `powershell.exe` enquanto a medicao corre, e nenhum depois de parar.
 18. No arranque e numa reconexão, a consola nao mostra `Could not find codec parameters` nem erros de leitura do `pipe:0`. O envio para o Facebook começa mais cedo com a análise curta da entrada.
+19. Depois do primeiro teste de codificador existe `%APPDATA%\react-example\encoder-probes.json`. Numa live seguinte (ou depois de fechar e abrir a app), o mesmo codificador e perfil não volta a ser testado: o tempo do teste mostrado é o mesmo do primeiro teste.

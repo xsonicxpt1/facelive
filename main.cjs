@@ -980,6 +980,9 @@ async function start() {
   // Pasta de videos do Windows (trata do OneDrive e do nome traduzido).
   // A live grava ali o ficheiro MP4, que os editores abrem.
   process.env.FBLIVE_RECORD_DIR = app.getPath('videos');
+  // Pasta de dados da app: o servidor guarda ali o cache dos testes de
+  // encoder (encoder-probes.json), para nao repetir o teste em cada live.
+  process.env.FBLIVE_USER_DATA = app.getPath('userData');
 
   const serverPath = app.isPackaged
     ? path.join(process.resourcesPath, 'server.cjs')
