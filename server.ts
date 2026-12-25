@@ -965,6 +965,12 @@ function createWebmVideoFrameCounter(): WebmVideoFrameCounter {
   };
 }
 
+// Analise inicial da entrada WebM (pipe do painel). O FFmpeg usa 5 s e 5 MB
+// por omissao; o cabecalho do WebM chega nos primeiros blocos e, com 0,5 s e
+// 500 KB, o envio para o Facebook comeca mais cedo no arranque e na reconexao.
+const ANALYZE_DURATION_US = 500_000;
+const PROBE_SIZE_BYTES = 500_000;
+
 function buildLiveArgs(
   key: string,
   profile: EncoderProfile,
@@ -984,6 +990,11 @@ function buildLiveArgs(
     '-nostats',
     '-fflags',
     '+genpts',
+    // Analise curta da entrada WebM: o cabecalho chega nos primeiros blocos.
+    '-analyzeduration',
+    String(ANALYZE_DURATION_US),
+    '-probesize',
+    String(PROBE_SIZE_BYTES),
     // Descodificacao do H.264 do painel na placa grafica (Windows). So entra
     // na recodificacao e quando o teste do d3d11va passou.
     ...(hwDecode && !copyVideo ? ['-hwaccel', HW_DECODE] : []),

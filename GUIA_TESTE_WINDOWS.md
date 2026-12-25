@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.55 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.56 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.55** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.56** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -205,6 +205,8 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, avisa na consola e usa o seguinte da lista (NVENC, AMF, QSV, por fim CPU libx264). Se o hardware falhar a meio da live, a ligação seguinte escolhe outro codificador. Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e a ligação seguinte escolhe outro codificador. A ligação falhada conta no resumo.
 
 Cada ligação ao Facebook não grava nenhum ficheiro. Se houver reconexão, o resumo soma as ligações.
+
+O FFmpeg lê o WebM do painel em pipe com `-analyzeduration 500000` e `-probesize 500000` (0,5 s e 500 KB), em vez dos 5 s e 5 MB por omissão. O cabeçalho e os primeiros quadros chegam nos primeiros blocos; assim o envio para o Facebook começa mais cedo no arranque e em cada reconexão. As duas opções valem para a entrada `pipe:0`, tanto na cópia direta como na recodificação.
 
 A composição da cena continua a correr com a janela da app tapada pelo jogo ou minimizada. Pode jogar em ecrã inteiro sem a imagem da live congelar.
 
@@ -383,8 +385,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.55. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.55).`
+- `[UPDATE] Versao nova disponivel: 1.2.56. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.56).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -394,9 +396,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.55...`
-- `[UPDATE] Versao 1.2.55 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.55. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.56...`
+- `[UPDATE] Versao 1.2.56 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.56. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -548,3 +550,4 @@ Notas:
 15. Durante a live ou a gravação, `powercfg /requests` (terminal de administrador) mostra um pedido `DISPLAY` do processo da app; depois de parar, o pedido desaparece. No ficheiro de log aparecem `[MAIN] [ENERGIA] Bloqueio ativo: ...` e `[MAIN] [ENERGIA] Bloqueio parado.`
 16. Durante a live no Windows, a consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` e `Get-Process ffmpeg | Select-Object PriorityClass` (PowerShell) mostra `BelowNormal`. Depois de parar a live, o processo `ffmpeg` termina.
 17. O resumo no fim mostra `CPU painel`, `CPU GPU` e `CPU FFmpeg`. Durante a live, o Gestor de Tarefas nao mostra um `WMIC.exe` nem um `powershell.exe` novo a cada segundo: no maximo um `powershell.exe` enquanto a medicao corre, e nenhum depois de parar.
+18. No arranque e numa reconexão, a consola nao mostra `Could not find codec parameters` nem erros de leitura do `pipe:0`. O envio para o Facebook começa mais cedo com a análise curta da entrada.
