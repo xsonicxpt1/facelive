@@ -1030,6 +1030,15 @@ export function useStreamEngine({
   const relogioWorkerRef = useRef<Worker | null>(null);
   // Faixa do canvas.captureStream(0): cada composicao pede uma imagem.
   const captureTrackRef = useRef<CanvasCaptureMediaStreamTrack | null>(null);
+  // Caminho direto: a faixa do ecra segue para o MediaRecorder sem canvas.
+  const caminhoDiretoRef = useRef(false);
+  // Ultima contagem de imagens da fonte no inicio da janela de stats. No
+  // caminho direto, os quadros enviados sao as imagens novas da fonte.
+  const ultimoSeqEcraRef = useRef(0);
+  // Se ja avisou que um banner de alerta nao aparece no caminho direto.
+  const alertaDiretoAvisadoRef = useRef(false);
+  // Tamanho real do video que o painel entrega (faixa direta ou canvas).
+  const painelDimensoesRef = useRef({ width: 0, height: 0 });
   const startedAtRef = useRef<number>(0);
   // Quadros entregues ao codificador do painel: um por tick, mesmo quando a
   // cena nao e redesenhada. Da o fps de captura e as quedas.
@@ -2357,8 +2366,8 @@ export function useStreamEngine({
             },
             {
               h264: /h264|avc1/i.test(recorderMimeRef.current),
-              width: profile.width,
-              height: profile.height,
+              width: painelDimensoesRef.current.width || profile.width,
+              height: painelDimensoesRef.current.height || profile.height,
               bitrate: profile.bitrate,
             },
           );
@@ -2521,25 +2530,103 @@ export function useStreamEngine({
           await aplicarLimitesCaptura(screenStreamRef.current, profile, onLog);
         }
 
-        const canvas = getCompositorCanvas(profile.width, profile.height);
-        // Captura explicita (taxa 0): o requestFrame em cada composicao
-        // entrega uma imagem por quadro desenhado, sem saltos proprios.
-        const videoStream = canvas.captureStream(0);
-        const captureTrack = videoStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
-        if (captureTrackRef.current && captureTrackRef.current !== captureTrack) {
-          try {
-            captureTrackRef.current.stop();
-          } catch {
-            // ignore
+        // Cena so de ecra: sem webcam, overlays, banner nem cena de espera.
+        // Nesse caso a faixa capturada vai direta para o MediaRecorder, com o
+        // audio do mixer, sem canvas nem relogio de quadros. Com qualquer
+        // camada na cena, fica o canvas.
+        const alertaAtivo = getAlertText().trim() !== '';
+        const alertasAutomaticos =
+          cfg.api_advanced &&
+          (cfg.alert_followers ||
+            cfg.alert_supporters ||
+            cfg.alert_stars ||
+            cfg.alert_engagement);
+        const capturaVideo = screenVideoRef.current;
+        const origemEcra = screenStreamRef.current;
+        const trackEcra = origemEcra?.getVideoTracks()[0];
+        const larguraEcra =
+          capturaVideo?.videoWidth || Number(trackEcra?.getSettings().width) || 0;
+        const alturaEcra =
+          capturaVideo?.videoHeight || Number(trackEcra?.getSettings().height) || 0;
+        const capturaPronta = Boolean(
+          capturaVideo &&
+            capturaVideo.readyState >= 2 &&
+            larguraEcra > 0 &&
+            alturaEcra > 0 &&
+            trackEcra &&
+            trackEcra.readyState === 'live',
+        );
+        const motivosCanvas: string[] = [];
+        if (cfg.webcam_enabled) motivosCanvas.push('webcam');
+        if (cfg.overlay_enabled && cfg.overlay_data_url) motivosCanvas.push('overlay');
+        if (Array.isArray(cfg.overlay_presets) && cfg.overlay_presets.length > 0) {
+          motivosCanvas.push('overlays da galeria');
+        }
+        if (alertaAtivo) motivosCanvas.push('banner ativo');
+        else if (alertasAutomaticos) motivosCanvas.push('alertas automaticos ligados');
+        if (cfg.waiting_enabled) motivosCanvas.push('cena de espera');
+        if (!capturaPronta) {
+          motivosCanvas.push('captura sem imagem');
+        } else if (larguraEcra > profile.width || alturaEcra > profile.height) {
+          motivosCanvas.push(`captura ${larguraEcra}x${alturaEcra} maior do que o perfil`);
+        }
+        const usarCaminhoDireto = motivosCanvas.length === 0 && Boolean(trackEcra);
+        caminhoDiretoRef.current = usarCaminhoDireto;
+        painelDimensoesRef.current = { width: profile.width, height: profile.height };
+
+        let combined: MediaStream;
+        if (usarCaminhoDireto && trackEcra) {
+          stopCompositorLoop();
+          if (captureTrackRef.current) {
+            try {
+              captureTrackRef.current.stop();
+            } catch {
+              // ignore
+            }
+            captureTrackRef.current = null;
           }
+          const tracks = [trackEcra];
+          let audioMisturado = false;
+          if (mixedDestRef.current) {
+            const faixasAudio = mixedDestRef.current.stream.getAudioTracks();
+            audioMisturado = faixasAudio.length > 0;
+            tracks.push(...faixasAudio);
+          }
+          combined = new MediaStream(tracks);
+          painelDimensoesRef.current = { width: larguraEcra, height: alturaEcra };
+          onLog(
+            `[CENA] Caminho direto: faixa do ecra no MediaRecorder, sem canvas (${larguraEcra}x${alturaEcra}${
+              audioMisturado ? ', audio do mixer' : ', sem audio'
+            }).`,
+            'info',
+          );
+        } else {
+          const canvas = getCompositorCanvas(profile.width, profile.height);
+          // Captura explicita (taxa 0): o requestFrame em cada composicao
+          // entrega uma imagem por quadro desenhado, sem saltos proprios.
+          const videoStream = canvas.captureStream(0);
+          const captureTrack = videoStream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack | undefined;
+          if (captureTrackRef.current && captureTrackRef.current !== captureTrack) {
+            try {
+              captureTrackRef.current.stop();
+            } catch {
+              // ignore
+            }
+          }
+          captureTrackRef.current = captureTrack || null;
+          const tracks = [...videoStream.getVideoTracks()];
+          if (mixedDestRef.current) {
+            tracks.push(...mixedDestRef.current.stream.getAudioTracks());
+          }
+          combined = new MediaStream(tracks);
+          startCompositorLoop(profile.fps);
+          onLog(
+            `[CENA] Caminho do painel: canvas (${profile.width}x${profile.height}${
+              motivosCanvas.length > 0 ? `; ${motivosCanvas.join(', ')}` : ''
+            }).`,
+            'info',
+          );
         }
-        captureTrackRef.current = captureTrack || null;
-        const tracks = [...videoStream.getVideoTracks()];
-        if (mixedDestRef.current) {
-          tracks.push(...mixedDestRef.current.stream.getAudioTracks());
-        }
-        const combined = new MediaStream(tracks);
-        startCompositorLoop(profile.fps);
 
         // Na live, H.264 primeiro: no Windows o Chromium usa o encoder de
         // hardware (NVENC/AMF/QuickSync), que gasta muito menos CPU do que o
@@ -2614,8 +2701,8 @@ export function useStreamEngine({
             },
             {
               h264: /h264|avc1/i.test(mimeType),
-              width: profile.width,
-              height: profile.height,
+              width: painelDimensoesRef.current.width || profile.width,
+              height: painelDimensoesRef.current.height || profile.height,
               bitrate: profile.bitrate,
             },
           );
@@ -2649,6 +2736,8 @@ export function useStreamEngine({
         startedAtRef.current = Date.now();
         framesEnviadosRef.current = 0;
         framesDesenhadosRef.current = 0;
+        ultimoSeqEcraRef.current = screenFrameSeqRef.current;
+        alertaDiretoAvisadoRef.current = false;
         statsWindowStartRef.current = Date.now();
         liveDisplay.set({ elapsedSeconds: 0 });
         if (fileMode) {
@@ -2706,6 +2795,7 @@ export function useStreamEngine({
       captureWebcamSnapshot,
       connectGameAudioFromStream,
       connectMicStream,
+      getAlertText,
       getConfig,
       onFooter,
       onLog,
@@ -2877,6 +2967,7 @@ export function useStreamEngine({
         `quadros desenhados ${soma.desenhados}`,
         `quadros enviados ${soma.enviados}`,
         `codec do painel ${codecPainel.texto}`,
+        `caminho do painel ${caminhoDiretoRef.current ? 'direto (sem canvas)' : 'canvas'}`,
         ...(gpuResumo ? [`aceleracao grafica ${gpuResumo.aceleracao}`] : []),
         ...(h264Resumo ? [`H.264 por hardware ${h264Rotulo}`] : []),
         ...(avisosPainel.length > 0
@@ -3207,7 +3298,25 @@ export function useStreamEngine({
       const dtSec = Math.max(0.5, (now - statsWindowStartRef.current) / 1000);
       const cfg = getConfig();
       const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
-      const actualFps = framesEnviadosRef.current / dtSec;
+      // Caminho direto: sem canvas, os quadros enviados sao as imagens novas
+      // que a fonte do ecra entregou nesta janela.
+      const enviadosJanela = caminhoDiretoRef.current
+        ? Math.max(0, screenFrameSeqRef.current - ultimoSeqEcraRef.current)
+        : framesEnviadosRef.current;
+      if (caminhoDiretoRef.current) {
+        ultimoSeqEcraRef.current = screenFrameSeqRef.current;
+        const bannerAtivo = getAlertText().trim() !== '';
+        if (bannerAtivo && !alertaDiretoAvisadoRef.current) {
+          alertaDiretoAvisadoRef.current = true;
+          onLog(
+            '[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas).',
+            'warning',
+          );
+        } else if (!bannerAtivo) {
+          alertaDiretoAvisadoRef.current = false;
+        }
+      }
+      const actualFps = enviadosJanela / dtSec;
       const actualKbps = (recordedBytesWindowRef.current * 8) / 1000 / dtSec;
       const speed = profile.fps > 0 ? Math.min(1.0, actualFps / profile.fps) : 1.0;
 
@@ -3235,10 +3344,10 @@ export function useStreamEngine({
 
       // Soma para o resumo do fim da live.
       const soma = sessionSumRef.current;
-      soma.enviados += framesEnviadosRef.current;
+      soma.enviados += enviadosJanela;
       soma.desenhados += framesDesenhadosRef.current;
       soma.bytes += recordedBytesWindowRef.current;
-      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - framesEnviadosRef.current);
+      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - enviadosJanela);
       soma.seconds += dtSec;
 
       liveDisplay.set({
@@ -3257,7 +3366,7 @@ export function useStreamEngine({
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [getConfig, liveDisplay, onFooter, onLog]);
+  }, [getAlertText, getConfig, liveDisplay, onFooter, onLog]);
 
   useEffect(() => {
     return () => {

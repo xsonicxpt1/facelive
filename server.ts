@@ -953,6 +953,7 @@ function buildLiveArgs(
   codec: string,
   hwDecode: boolean,
   copyVideo: boolean,
+  escalarParaPerfil = false,
 ): string[] {
   const args = [
     '-hide_banner',
@@ -1004,6 +1005,16 @@ function buildLiveArgs(
       '-max_muxing_queue_size',
       '1024',
     );
+
+    // No caminho direto do painel a faixa do ecra pode vir com outro tamanho
+    // (janela ou monitor diferente do perfil). A escala e o letterbox garantem
+    // o tamanho do perfil na saida.
+    if (escalarParaPerfil) {
+      args.push(
+        '-vf',
+        `scale=${profile.width}:${profile.height}:force_original_aspect_ratio=decrease,pad=${profile.width}:${profile.height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`,
+      );
+    }
 
     args.push(...buildVideoEncoderArgs(codec));
 
@@ -1337,12 +1348,23 @@ async function createAppServer(): Promise<void> {
       String(req.query.panel_kbps || ''),
       profile,
     );
-    // H.264 do painel: tenta descodificar com d3d11va (Windows) so quando ha
-    // recodificacao. Se o teste ou uma ligacao anterior falharem, usa software
-    // sem parar a live.
+    const painelLargura = Number(req.query.panel_w) || 0;
+    const painelAltura = Number(req.query.panel_h) || 0;
+    // Fora do copy, se o painel entrega outro tamanho (caminho direto sem
+    // canvas), o FFmpeg escala e mete barras ate ao tamanho do perfil.
+    const escalarParaPerfil =
+      !video.copy && (painelLargura !== profile.width || painelAltura !== profile.height);
+    // H.264 do painel: d3d11va so quando nao ha escala, porque a escala usa
+    // frames em memoria. Se a escala for precisa, descodifica em software.
     const decode = video.copy
       ? { hw: false, name: 'copia', reason: 'video copiado sem descodificar' }
-      : await resolveDecode(String(req.query.panel || ''));
+      : escalarParaPerfil
+        ? {
+            hw: false,
+            name: 'software',
+            reason: 'o video precisa de escala para o tamanho do perfil',
+          }
+        : await resolveDecode(String(req.query.panel || ''));
 
     res.status(200);
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -1369,6 +1391,8 @@ async function createAppServer(): Promise<void> {
       decode: decode.name,
       decodeHw: decode.hw,
       decodeReason: decode.reason,
+      // Escala para o tamanho do perfil quando o painel entrega outro tamanho.
+      videoScale: escalarParaPerfil,
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
     });
@@ -1379,9 +1403,11 @@ async function createAppServer(): Promise<void> {
     contadorWebmVivo = contadorWebm;
 
     // A live envia apenas ao Facebook. Nunca grava ficheiro local.
-    const ff = spawn(ffmpegBinary(), buildLiveArgs(key, profile, codec, decode.hw, video.copy), {
-      windowsHide: true,
-    });
+    const ff = spawn(
+      ffmpegBinary(),
+      buildLiveArgs(key, profile, codec, decode.hw, video.copy, escalarParaPerfil),
+      { windowsHide: true },
+    );
     diagnostico.ffmpegAt = Date.now();
     diagnostico.status = 'a-enviar';
     activeLive = ff;
