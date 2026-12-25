@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.54 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.55 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.54** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.55** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -383,8 +383,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.54. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.54).`
+- `[UPDATE] Versao nova disponivel: 1.2.55. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.55).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -394,9 +394,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.54...`
-- `[UPDATE] Versao 1.2.54 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.54. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.55...`
+- `[UPDATE] Versao 1.2.55 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.55. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -527,6 +527,7 @@ Notas:
 - Feche o OBS durante o teste da app e feche a app durante o teste do OBS.
 - Use o mesmo jogo ou video e a mesma cena nos dois testes.
 - Se o OBS nao estiver aberto, a tabela mostra so a app.
+- A medicao de CPU do proprio programa (`CPU painel`, `CPU GPU` e `CPU FFmpeg` no resumo) nao arranca processos externos por segundo. No Windows, um unico PowerShell por FFmpeg le o tempo de CPU a cada segundo enquanto a live corre e termina quando a live ou a medicao para; o `wmic` foi removido. Se o PowerShell estiver bloqueado, o resumo omite `CPU FFmpeg` e o log mostra `[CPU] ...`; `CPU painel` e `CPU GPU` continuam a aparecer.
 
 ## 14. Lista final
 
@@ -546,3 +547,4 @@ Notas:
 14. Com a cena só de ecrã, a consola mostra `[CENA] Caminho direto: ...`, o resumo mostra `caminho do painel direto (sem canvas)`; com webcam, overlay, banner ou espera, mostra `[CENA] Caminho do painel: canvas (...)`.
 15. Durante a live ou a gravação, `powercfg /requests` (terminal de administrador) mostra um pedido `DISPLAY` do processo da app; depois de parar, o pedido desaparece. No ficheiro de log aparecem `[MAIN] [ENERGIA] Bloqueio ativo: ...` e `[MAIN] [ENERGIA] Bloqueio parado.`
 16. Durante a live no Windows, a consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` e `Get-Process ffmpeg | Select-Object PriorityClass` (PowerShell) mostra `BelowNormal`. Depois de parar a live, o processo `ffmpeg` termina.
+17. O resumo no fim mostra `CPU painel`, `CPU GPU` e `CPU FFmpeg`. Durante a live, o Gestor de Tarefas nao mostra um `WMIC.exe` nem um `powershell.exe` novo a cada segundo: no maximo um `powershell.exe` enquanto a medicao corre, e nenhum depois de parar.

@@ -14,7 +14,7 @@ const {
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const os = require('node:os');
 
 // ---- Log em ficheiro ----
@@ -365,37 +365,9 @@ function media(lista) {
   return lista.length > 0 ? lista.reduce((a, b) => a + b, 0) / lista.length : null;
 }
 
-// Tempo de CPU acumulado (segundos) de um processo por pid, em Windows/Linux.
+// No Linux o tempo de CPU de um processo le-se em /proc, sem processos externos.
+// No Windows usa-se o leitor persistente abaixo (nunca por segundo).
 function cpuSegundosDoProcesso(pid) {
-  if (process.platform === 'win32') {
-    try {
-      const out = execFileSync(
-        'wmic',
-        ['process', 'where', `ProcessId=${pid}`, 'get', 'KernelModeTime,UserModeTime', '/value'],
-        { timeout: 1000, windowsHide: true, encoding: 'utf8' },
-      );
-      let total = 0;
-      for (const linha of String(out).split(/\r?\n/)) {
-        const m = linha.match(/^(?:KernelModeTime|UserModeTime)\s*=\s*(\d+)/);
-        if (m) total += Number(m[1]);
-      }
-      // 100 nanossegundos por unidade.
-      return total / 1e7;
-    } catch {
-      // wmic nao existe nas versoes recentes do Windows.
-      try {
-        const out = execFileSync(
-          'powershell',
-          ['-NoProfile', '-Command', `(Get-Process -Id ${pid}).TotalProcessorTime.TotalSeconds`],
-          { timeout: 1000, windowsHide: true, encoding: 'utf8' },
-        );
-        const n = Number(String(out).trim());
-        return Number.isFinite(n) ? n : null;
-      } catch {
-        return null;
-      }
-    }
-  }
   try {
     const partes = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').trim().split(/\s+/);
     const segundos = (Number(partes[13]) + Number(partes[14])) / 100;
@@ -403,6 +375,89 @@ function cpuSegundosDoProcesso(pid) {
   } catch {
     return null;
   }
+}
+
+// No Windows, um unico PowerShell por FFmpeg le o tempo de CPU a cada segundo.
+// Antes arrancava-se um wmic ou PowerShell novo em cada segundo, o que gastava
+// CPU e memoria e sujava a propria medicao. O leitor escreve uma linha por
+// segundo no stdout e sai quando o FFmpeg fecha ou quando a medicao para.
+const LEITOR_CPU_RETRY_MS = 30_000;
+let leitorCpuFfmpeg = null;
+let leitorCpuFfmpegFalhouEm = 0;
+
+function pararLeitorCpuFfmpeg() {
+  const leitor = leitorCpuFfmpeg;
+  leitorCpuFfmpeg = null;
+  if (!leitor) return;
+  try {
+    leitor.proc.kill();
+  } catch {
+    // ignore
+  }
+}
+
+function iniciarLeitorCpuFfmpeg(pid) {
+  if (process.platform !== 'win32' || !pid) return;
+  if (leitorCpuFfmpeg && leitorCpuFfmpeg.pid === pid) return;
+  pararLeitorCpuFfmpeg();
+  if (Date.now() - leitorCpuFfmpegFalhouEm < LEITOR_CPU_RETRY_MS) return;
+  const script = [
+    '$inv=[System.Globalization.CultureInfo]::InvariantCulture',
+    `$p=Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue`,
+    'if($null -eq $p){exit 0}',
+    "while(-not $p.HasExited){try{$s=$p.TotalProcessorTime.TotalSeconds}catch{break};[Console]::Out.WriteLine($s.ToString('F3',$inv));[Console]::Out.Flush();Start-Sleep -Milliseconds 1000}",
+  ].join('; ');
+  let proc;
+  try {
+    proc = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    leitorCpuFfmpegFalhouEm = Date.now();
+    console.log('[CPU] Nao foi possivel iniciar o leitor do FFmpeg:', err && err.message);
+    return;
+  }
+  const leitor = { pid, proc, valor: null, valorEm: 0 };
+  leitorCpuFfmpeg = leitor;
+  let buf = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', (texto) => {
+    if (leitorCpuFfmpeg !== leitor) return;
+    buf += texto;
+    const linhas = buf.split(/\r?\n/);
+    buf = linhas.pop() || '';
+    for (const linha of linhas) {
+      const n = Number(linha.trim());
+      if (Number.isFinite(n)) {
+        leitor.valor = n;
+        leitor.valorEm = Date.now();
+      }
+    }
+  });
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', (texto) => {
+    if (leitorCpuFfmpeg !== leitor) return;
+    const msg = String(texto).trim();
+    if (msg) {
+      leitorCpuFfmpegFalhouEm = Date.now();
+      console.log('[CPU] Leitor do FFmpeg:', msg.slice(0, 200));
+    }
+  });
+  proc.on('error', (err) => {
+    if (leitorCpuFfmpeg === leitor) leitorCpuFfmpeg = null;
+    leitorCpuFfmpegFalhouEm = Date.now();
+    console.log('[CPU] Nao foi possivel iniciar o leitor do FFmpeg:', err && err.message);
+  });
+  proc.on('exit', (code) => {
+    if (leitorCpuFfmpeg === leitor) leitorCpuFfmpeg = null;
+    // Se saiu sem nenhum valor e com erro, espera antes de tentar outra vez
+    // (evita um processo novo por segundo quando o PowerShell esta bloqueado).
+    if (leitor.valor === null && code !== 0) {
+      leitorCpuFfmpegFalhouEm = Date.now();
+      console.log(`[CPU] O leitor do FFmpeg terminou sem valores (codigo ${code}).`);
+    }
+  });
 }
 
 function iniciarAmostragemCpu() {
@@ -432,27 +487,43 @@ function iniciarAmostragemCpu() {
 
     const pid = serverModule?.getActiveLivePid?.() ?? null;
     if (!pid) {
+      pararLeitorCpuFfmpeg();
       anteriorFfmpeg = null;
       return;
     }
-    const segundos = cpuSegundosDoProcesso(pid);
+    let segundos = null;
+    let quandoCpu = 0;
+    if (process.platform === 'win32') {
+      // Leitor persistente: o valor chega por stdout, sem processos novos.
+      if (!leitorCpuFfmpeg || leitorCpuFfmpeg.pid !== pid) {
+        iniciarLeitorCpuFfmpeg(pid);
+      }
+      const leitor = leitorCpuFfmpeg;
+      if (leitor && leitor.pid === pid && leitor.valor !== null) {
+        segundos = leitor.valor;
+        quandoCpu = leitor.valorEm;
+      }
+    } else {
+      segundos = cpuSegundosDoProcesso(pid);
+      quandoCpu = Date.now();
+    }
     if (segundos === null) return;
-    const agora = Date.now();
     if (anteriorFfmpeg && anteriorFfmpeg.pid === pid) {
-      const dWall = (agora - anteriorFfmpeg.wall) / 1000;
+      const dWall = (quandoCpu - anteriorFfmpeg.quando) / 1000;
       const dCpu = segundos - anteriorFfmpeg.cpu;
       if (dWall > 0 && dCpu >= 0) {
         const cores = Math.max(1, os.cpus().length);
         amostras.ffmpeg.push(Math.min(100, (dCpu / dWall / cores) * 100));
       }
     }
-    anteriorFfmpeg = { pid, cpu: segundos, wall: agora };
+    anteriorFfmpeg = { pid, cpu: segundos, quando: quandoCpu };
   };
 
   cpuSampling = { timer: setInterval(tick, 1000) };
 }
 
 function pararAmostragemCpu() {
+  pararLeitorCpuFfmpeg();
   if (!cpuSampling) return null;
   clearInterval(cpuSampling.timer);
   const { amostras } = cpuSampling;
@@ -952,6 +1023,7 @@ async function start() {
 }
 
 app.on('will-quit', () => {
+  pararLeitorCpuFfmpeg();
   if (bloqueioEnergiaId !== null) {
     try {
       powerSaveBlocker.stop(bloqueioEnergiaId);
