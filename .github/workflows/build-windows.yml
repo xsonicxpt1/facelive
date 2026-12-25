@@ -101,6 +101,7 @@ jobs:
           if (-not (Test-Path "$root\resources\server.cjs")) { throw "server.cjs nao foi copiado para resources." }
           if (-not (Test-Path "$root\resources\dist\index.html")) { throw "A interface nao foi copiada para resources\dist." }
           if (-not (Test-Path "$root\resources\ffmpeg.exe")) { throw "ffmpeg.exe nao foi copiado para resources." }
+          if (-not (Test-Path "$root\resources\app-update.yml")) { throw "app-update.yml nao foi incluido no portatil." }
 
       - name: Comprimir a pasta portatil
         shell: pwsh

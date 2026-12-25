@@ -1,0 +1,5 @@
+provider: github
+owner: xsonicxpt1
+repo: facelive
+releaseType: release
+updaterCacheDirName: react-example-updater
