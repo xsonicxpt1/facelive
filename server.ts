@@ -151,6 +151,24 @@ function ffmpegBinary(): string {
   return 'ffmpeg';
 }
 
+// No Windows, o FFmpeg da live corre com prioridade Below Normal para nao
+// roubar CPU ao jogo. Noutros sistemas, ou se falhar, fica com a prioridade
+// normal e a consola do painel avisa.
+function baixarPrioridadeFfmpeg(pid: number | undefined): { belowNormal: boolean; error: string } {
+  if (process.platform !== 'win32' || !pid) {
+    return { belowNormal: false, error: '' };
+  }
+  try {
+    os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+    return { belowNormal: true, error: '' };
+  } catch (err) {
+    return {
+      belowNormal: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 function buildVideoEncoderArgs(codec: string): string[] {
   if (codec === 'h264_nvenc') {
     // Preset rapido e sem atraso: mais fluido em jogos.
@@ -1376,6 +1394,24 @@ async function createAppServer(): Promise<void> {
       res.write(`${JSON.stringify(payload)}\n`);
     };
 
+    // No remux o FFmpeg nao informa fps: os quadros de video do WebM sao
+    // contados a parte, sem tocar no caminho de copia.
+    const contadorWebm = video.copy ? createWebmVideoFrameCounter() : null;
+    contadorWebmVivo = contadorWebm;
+
+    // A live envia apenas ao Facebook. Nunca grava ficheiro local.
+    const ff = spawn(
+      ffmpegBinary(),
+      buildLiveArgs(key, profile, codec, decode.hw, video.copy, escalarParaPerfil),
+      { windowsHide: true },
+    );
+    diagnostico.ffmpegAt = Date.now();
+    diagnostico.status = 'a-enviar';
+    activeLive = ff;
+    // No Windows o FFmpeg fica com prioridade Below Normal para nao roubar
+    // CPU ao jogo. A prioridade e aplicada logo depois do spawn.
+    const prioridade = baixarPrioridadeFfmpeg(ff.pid);
+
     send({
       type: 'starting',
       encoder: codec,
@@ -1393,24 +1429,12 @@ async function createAppServer(): Promise<void> {
       decodeReason: decode.reason,
       // Escala para o tamanho do perfil quando o painel entrega outro tamanho.
       videoScale: escalarParaPerfil,
+      // Prioridade do FFmpeg: 'below-normal' no Windows quando foi aplicada.
+      ffmpegPriority: prioridade.belowNormal ? 'below-normal' : '',
+      ffmpegPriorityError: prioridade.error,
       // Endereco RTMPS usado. A Stream Key vai depois dele.
       server: RTMPS_BASE,
     });
-
-    // No remux o FFmpeg nao informa fps: os quadros de video do WebM sao
-    // contados a parte, sem tocar no caminho de copia.
-    const contadorWebm = video.copy ? createWebmVideoFrameCounter() : null;
-    contadorWebmVivo = contadorWebm;
-
-    // A live envia apenas ao Facebook. Nunca grava ficheiro local.
-    const ff = spawn(
-      ffmpegBinary(),
-      buildLiveArgs(key, profile, codec, decode.hw, video.copy, escalarParaPerfil),
-      { windowsHide: true },
-    );
-    diagnostico.ffmpegAt = Date.now();
-    diagnostico.status = 'a-enviar';
-    activeLive = ff;
 
     // Progresso do FFmpeg (fps real, frames repetidos, tempo de saida). Os
     // valores sao cumulativos; guarda-se o ultimo valor valido de cada chave.

@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.53 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.54 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.53** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.54** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -210,6 +210,8 @@ A composição da cena continua a correr com a janela da app tapada pelo jogo ou
 
 Enquanto houver live ou gravação, a app usa o `powerSaveBlocker` do Electron (`prevent-display-sleep`): o Windows não apaga o ecrã nem suspende o PC. O bloqueio começa quando a sessão entra em direto ou a gravação arranca, mantém-se durante a reconexão e para quando a sessão termina. No ficheiro de log aparecem `[MAIN] [ENERGIA] Bloqueio ativo: o ecra nao apaga e o PC nao suspende durante a live/gravacao.` e, no fim, `[MAIN] [ENERGIA] Bloqueio parado.` Num terminal de administrador, `powercfg /requests` mostra o pedido `DISPLAY` enquanto a sessão está ativa e deixa de mostrar depois de parar.
 
+Durante a live no Windows, o FFmpeg arranca com prioridade **Below Normal** (`os.setPriority`, `PRIORITY_BELOW_NORMAL`), para o jogo ter preferência na CPU. Não reduz o CPU total da live; reduz o impacto no jogo quando o FFmpeg recodifica. A consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` Num terminal PowerShell, `Get-Process ffmpeg | Select-Object PriorityClass` mostra `BelowNormal` durante a live. Se o Windows recusar a mudança, aparece `[LIVE] Nao foi possivel baixar a prioridade do FFmpeg: <motivo>` e o FFmpeg continua com prioridade normal.
+
 O ritmo dos quadros vem de um relógio num Web Worker: o worker agenda cada tick com um relógio absoluto e só agenda o seguinte depois de o painel confirmar o anterior. Uma pausa do painel não junta ticks em rajada e o ritmo não depende do temporizador da janela. No arranque da cena a consola mostra `[CENA] Relogio de quadros: Web Worker (60 fps).` (ou `(15 fps)` na pré-visualização). Sem Web Worker, mostra `[CENA] Relogio de quadros: temporizador da janela (60 fps).` e o ritmo continua com o temporizador da janela.
 
 Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro e, no caminho canvas, também não pede a mesma imagem ao MediaRecorder em todos os ticks. Pede só uma imagem a cada 500 ms para o envio continuar vivo e volta ao ritmo do perfil (30 ou 60 fps) logo que a cena fica suja. A consola mostra uma vez `[CENA] Cena parada no canvas: 1 imagem a cada 500 ms ao MediaRecorder ate a cena mudar.` A composição usa uma marca de cena suja: quando chega imagem nova do ecrã ou da webcam, quando o banner de alerta muda, quando a configuração ou o overlay mudam, a marca fica suja e a cena é composta outra vez. Sem contagem da cena de espera nem relógio do overlay não há redesenho periódico: a cena parada fica com o mesmo quadro no canvas e só é composta quando a marca fica suja. Com contagem ou relógio, há um redesenho de segurança a cada 250 ms. Nos períodos de cena parada o painel não avalia o aviso de qualidade nem conta quedas de imagem: o fps e o bitrate baixos são propositados. Na barra do topo mostra o fps do perfil e 1.00x nesses períodos. No resumo no fim da live, `quadros desenhados` fica muito abaixo de `quadros enviados` com a cena parada (veja a secção 8).
@@ -334,6 +336,7 @@ Esta opção precisa da API ligada.
 - `[LIVE] Descodificacao do video: d3d11va (hardware).` — o FFmpeg esta a descodificar o H.264 que vem do painel na placa grafica (so no Windows e so quando o painel usa H.264).
 - `[LIVE] Descodificacao do video: software (<motivo>).` — a descodificacao e feita no CPU. Motivos comuns: `o painel nao usa H.264`, `d3d11va indisponivel: ...`, `d3d11va so existe no Windows`, `d3d11va falhou numa ligacao anterior`.
 - `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
+- `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` — o processo do FFmpeg corre com prioridade abaixo do normal; noutros sistemas ou se o Windows recusar, a linha não aparece ou aparece `[LIVE] Nao foi possivel baixar a prioridade do FFmpeg: <motivo>`.
 
 Se o primeiro codificador falhar, aparece `[LIVE] Teste do FFmpeg antes da live: h264_nvenc falhou; usar h264_amf.` (ou o seguinte que funcionar, até `CPU (libx264)`) e a live arranca com esse codificador. A consola mostra também `[LIVE] O codificador escolhido falhou. Usei ...`.
 
@@ -380,8 +383,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.53. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.53).`
+- `[UPDATE] Versao nova disponivel: 1.2.54. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.54).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -391,9 +394,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.53...`
-- `[UPDATE] Versao 1.2.53 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.53. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.54...`
+- `[UPDATE] Versao 1.2.54 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.54. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -542,3 +545,4 @@ Notas:
 13. O log e o resumo mostram a aceleração gráfica, o H.264 por hardware e o codec real do painel, com `AVISO` quando é software.
 14. Com a cena só de ecrã, a consola mostra `[CENA] Caminho direto: ...`, o resumo mostra `caminho do painel direto (sem canvas)`; com webcam, overlay, banner ou espera, mostra `[CENA] Caminho do painel: canvas (...)`.
 15. Durante a live ou a gravação, `powercfg /requests` (terminal de administrador) mostra um pedido `DISPLAY` do processo da app; depois de parar, o pedido desaparece. No ficheiro de log aparecem `[MAIN] [ENERGIA] Bloqueio ativo: ...` e `[MAIN] [ENERGIA] Bloqueio parado.`
+16. Durante a live no Windows, a consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` e `Get-Process ffmpeg | Select-Object PriorityClass` (PowerShell) mostra `BelowNormal`. Depois de parar a live, o processo `ffmpeg` termina.

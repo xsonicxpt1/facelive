@@ -772,6 +772,8 @@ function openLiveSender(
             decode?: string;
             decodeReason?: string;
             decodeFailed?: boolean;
+            ffmpegPriority?: string;
+            ffmpegPriorityError?: string;
           };
           try {
             event = JSON.parse(line);
@@ -812,6 +814,17 @@ function openLiveSender(
                   'info',
                 );
               }
+            }
+            if (event.ffmpegPriority === 'below-normal') {
+              callbacks.onLog(
+                '[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).',
+                'info',
+              );
+            } else if (event.ffmpegPriorityError) {
+              callbacks.onLog(
+                `[LIVE] Nao foi possivel baixar a prioridade do FFmpeg: ${event.ffmpegPriorityError}`,
+                'warning',
+              );
             }
             if (event.fallback) {
               callbacks.onLog(
