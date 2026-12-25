@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.48 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.49 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.48** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.49** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -191,7 +191,13 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
 - **Codificador de hardware**: `Automatico (NVENC, AMF, QSV, CPU)` (predefinido), `NVIDIA NVENC (h264_nvenc)`, `AMD AMF (h264_amf)`, `Intel QuickSync (h264_qsv)` ou `CPU (libx264)`.
 - No modo automático, o programa testa **NVENC**, depois **AMF**, depois **QSV** e, se nenhum funcionar, usa **CPU (libx264)**. Se escolher um codificador à mão, esse é testado primeiro; se falhar, tenta os outros de hardware e só depois o CPU.
 - A etiqueta **A usar** mostra a escolha durante a transmissão.
-- Na live, o painel usa primeiro **H.264** (encoder de hardware no Windows) e so cai para **VP8** se o sistema nao suportar H.264. A consola mostra `[LIVE] Codec do painel: ...`. Com H.264 na resolução e bitrate pedidos, o FFmpeg copia o vídeo sem recodificar (remux).
+- Na live, o painel usa primeiro **H.264** (encoder de hardware no Windows) e so cai para **VP8** se o sistema nao suportar H.264. A consola mostra `[LIVE] Codec do painel: <mime> (<codec>, <hardware|software|hardware indeterminado>)`. Com H.264 na resolução e bitrate pedidos, o FFmpeg copia o vídeo sem recodificar (remux).
+- **Diagnóstico de GPU e do painel**: ao abrir e ao iniciar a live, a consola mostra o estado da aceleração gráfica, a placa usada, o suporte de H.264 por hardware e o codec real do painel. Exemplos:
+  - `[GPU] aceleracao grafica ativa (composicao enabled, canvas 2D enabled, rasterizacao enabled, video_decode enabled, video_encode enabled); placa: NVIDIA GeForce RTX 3060, driver 31.0.15.5222.`
+  - `[GPU] H.264 por hardware: sim (avc1.640020, 1280x720 a 60 fps, WebCodecs).`
+  - `[LIVE] Codec do painel: video/webm;codecs=h264,opus (H.264, hardware).`
+  - Em software: `[LIVE] Codec do painel: video/webm;codecs=vp8,opus (VP8, software). AVISO: Codificador do painel em software (VP8): o CPU sobe e o FFmpeg tem de recodificar o video.` e `[GPU] H.264 por hardware: nao (avc1.640020, 1280x720 a 60 fps, WebCodecs). AVISO: Sem H.264 por hardware: o codificador do painel pode usar software e gastar mais CPU.`
+- O estado da aceleração gráfica vem do Electron (`gpu_compositing`, `2d_canvas`, `rasterization`, `video_decode`, `video_encode`). `ativa` quer dizer composição e canvas 2D ligados; `software` quer dizer os dois desligados; `parcial` é um ligado e outro desligado. O H.264 por hardware é testado com WebCodecs (`prefer-hardware`) para o perfil escolhido. O diagnóstico também fica no ficheiro de log.
 
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, avisa na consola e usa o seguinte da lista (NVENC, AMF, QSV, por fim CPU libx264). Se o hardware falhar a meio da live, a ligação seguinte escolhe outro codificador. Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e a ligação seguinte escolhe outro codificador. A ligação falhada conta no resumo.
 
@@ -312,6 +318,8 @@ Esta opção precisa da API ligada.
 **Esperado:** o estado passa a **● EM DIRETO**, o cronómetro conta e a consola mostra:
 
 - `[LIVE] Teste do FFmpeg antes da live: h264_nvenc OK em 800 ms.`
+- `[GPU] aceleracao grafica ativa (...); placa: ...` e `[GPU] H.264 por hardware: sim (...; WebCodecs).`
+- `[LIVE] Codec do painel: video/webm;codecs=h264,opus (H.264, hardware).`
 - `[LIVE] Servidor pronto. A enviar para o Facebook sem recodificar o video (copia H.264).` — o painel envia H.264 na resolução e bitrate pedidos e o FFmpeg faz remux (`-c:v copy`).
 - `[LIVE] Video: remux direto (copia H.264, sem recodificar).` — não há descodificação nem codificação de vídeo; só o áudio passa a AAC.
 - Ou, quando não há cópia direta:
@@ -329,11 +337,15 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 5. Clique em **Parar Live**. Se **Encerrar a live no Facebook ao parar** estiver marcado, a app encerra a live.
 6. Se criou a live manualmente, termine também a live no Live Producer.
 
-Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel, ligações sem recodificar, ligações recodificadas e código de saída do FFmpeg. As imagens repetidas só aparecem quando alguma ligação foi recodificada: no remux (`-c:v copy`) a cópia não repete imagens e essa parte não aparece no resumo. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação. As imagens repetidas e o total de frames contam apenas as ligações recodificadas.
+Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel com o diagnóstico de GPU e do codificador, ligações sem recodificar, ligações recodificadas e código de saída do FFmpeg. As imagens repetidas só aparecem quando alguma ligação foi recodificada: no remux (`-c:v copy`) a cópia não repete imagens e essa parte não aparece no resumo. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação. As imagens repetidas e o total de frames contam apenas as ligações recodificadas.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 0. FFmpeg: codigo 0`
-- Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
-- `codec do painel` é o formato que o painel entrega ao servidor. `video/webm;codecs=h264,opus` é o melhor caso: o painel usa H.264 e o FFmpeg pode copiar o vídeo sem recodificar. Se aparecer `predefinido do navegador`, o painel não escolheu formato. Se aparecer `vp8` ou `vp9`, o FFmpeg tem de recodificar sempre e o CPU sobe.
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus (H.264, hardware), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 0. FFmpeg: codigo 0`
+- Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus (H.264, hardware), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- Em software: `... codec do painel video/webm;codecs=vp8,opus (VP8, software), aceleracao grafica ativa, H.264 por hardware nao, AVISO: codificador do painel em software (VP8); H.264 sem hardware - veja a consola, ...` (o `AVISO` lista o que está em software e só aparece quando há algo a avisar).
+- `codec do painel` é o formato real que o painel entrega ao servidor, com a classificação entre parênteses: `(H.264, hardware)` é o melhor caso; o FFmpeg pode copiar o vídeo sem recodificar. `(VP8, software)`, `(VP9, software)` ou `(H.264, software)` quer dizer codificação no CPU: o CPU sobe e o FFmpeg tem de recodificar sempre. `hardware indeterminado` aparece quando o WebCodecs não deu resposta.
+- `aceleracao grafica` é o estado do Chromium: `ativa` (composição e canvas 2D na placa gráfica), `software` (os dois no CPU), `parcial` ou `desconhecida` (sem dados do Electron).
+- `H.264 por hardware` é o resultado do teste WebCodecs `prefer-hardware` para o perfil: `sim`, `nao` ou `indeterminado`.
+- Quando o codificador do painel está em software, ou a aceleração gráfica está em software/parcial, ou não há H.264 por hardware, o resumo mostra `AVISO: ... - veja a consola`. O detalhe está nas linhas `[GPU]` e `[LIVE] Codec do painel` no início da live.
 - `fonte 1920x1080 a 60 fps` é o tamanho e os fps que a captura do ecrã entregou mesmo no fim da live. `webcam 640x360 a 30 fps` aparece quando a webcam está ligada. São os mesmos valores das linhas `[CAPTURA] Ecra real:` e `[WEBCAM] Captura real:` no início. Se `fonte` não aparecer, a live não tinha imagem de ecrã captada.
 - `ligacoes sem recodificar N` conta as ligações em que o FFmpeg fez `-c:v copy` (só remux, sem descodificar nem codificar vídeo). `ligacoes recodificadas M` conta as que voltaram a codificar; quando M é maior que 0, o resumo mostra entre parênteses o último codificador usado (ex.: `h264_nvenc` ou `libx264`). Se todas as ligações forem sem recodificar, está no melhor caminho. Se houver recodificadas, veja a consola: a linha `[LIVE] Video: recodificar (<motivo>).` diz porquê.
 - `ligacoes` só aparece quando há mais de uma ligação. `falha` conta as ligações em que o FFmpeg terminou com código diferente de 0. O `FFmpeg: codigo` é o da última ligação.
@@ -361,8 +373,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.48. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.48).`
+- `[UPDATE] Versao nova disponivel: 1.2.49. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.49).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -372,9 +384,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.48...`
-- `[UPDATE] Versao 1.2.48 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.48. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.49...`
+- `[UPDATE] Versao 1.2.49 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.49. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
@@ -449,7 +461,7 @@ Os atalhos só funcionam com a janela focada.
 - **Criar live falha:** confirme as permissões, o Page ID, o tipo de token e os requisitos da conta (60 dias e 100 seguidores).
 - **Os overlays da galeria não aparecem:** confirme que a pré-visualização ou a gravação está a correr e que o contador **ligados** é maior do que zero.
 - **O texto do overlay sai cortado:** escreva um texto mais curto. O programa encolhe a letra, mas um texto muito longo fica pequeno.
-- **O processador fica a 100%:** deixe o codificador em **Automatico (NVENC, AMF, QSV, CPU)**: o programa testa NVENC, AMF e QSV antes de usar o CPU. Confirme na consola que `[LIVE] Codec do painel:` mostra `h264`; se mostrar `vp8`, o H.264 nao esta disponivel neste Windows. Para saber onde esta o peso, veja a secao 13.
+- **O processador fica a 100%:** veja as linhas `[GPU]` e `[LIVE] Codec do painel` na consola. Se o codec do painel estiver em `software` (VP8, VP9 ou H.264 sem hardware) ou a aceleração gráfica estiver em `software`, atualize o driver da placa, confirme as definições de aceleração gráfica do Windows e, no FFmpeg, deixe o codificador em **Automatico (NVENC, AMF, QSV, CPU)**: o programa testa NVENC, AMF e QSV antes de usar o CPU. Para saber onde esta o peso, veja a secao 13.
 - **A imagem encrava com o jogo em ecrã inteiro ou com a janela minimizada:** confirme que usa a 1.2.22 ou mais recente. A app mantém a composição a correr com a janela tapada. Se continuar, veja no resumo se `captura` está abaixo do fps do perfil e baixe para `720p 30fps (2500 kbps)`.
 
 ## 12. Áudio do Windows
@@ -520,3 +532,4 @@ Notas:
 10. O separador **Alertas & API** abre no cartão **Modo Stream Key (sem Access Token)**. **Ligar API do Facebook** mostra o campo do token e **Desligar API do Facebook** volta ao modo Stream Key.
 11. **Iniciar Live** mostra **● EM DIRETO** e o preview do Facebook recebe a cena com os overlays.
 12. **Parar Live** volta a **● PARADO**.
+13. O log e o resumo mostram a aceleração gráfica, o H.264 por hardware e o codec real do painel, com `AVISO` quando é software.

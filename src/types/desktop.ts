@@ -99,9 +99,28 @@ export interface MetricsApi {
   stop: () => Promise<CpuMedias | null>;
 }
 
+export interface GpuDeviceInfo {
+  vendorId: number | null;
+  deviceId: number | null;
+  vendorString: string;
+  deviceString: string;
+  driverVersion: string;
+  active: boolean;
+}
+
+export interface GpuInfo {
+  featureStatus: Record<string, string>;
+  devices: GpuDeviceInfo[];
+}
+
+export interface GpuApi {
+  info: () => Promise<GpuInfo>;
+}
+
 declare global {
   interface Window {
     metrics?: MetricsApi;
+    gpu?: GpuApi;
     desktop?: DesktopApi;
     secrets?: SecretStoreApi;
     updates?: UpdatesApi;

@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld('metrics', {
   stop: () => ipcRenderer.invoke('metrics:cpu:stop'),
 });
 
+// Diagnostico de GPU: estado da aceleracao grafica e placa usada.
+contextBridge.exposeInMainWorld('gpu', {
+  info: () => ipcRenderer.invoke('gpu:info'),
+});
+
 // API minima para a janela escolher o ecra, a janela ou o jogo a capturar.
 contextBridge.exposeInMainWorld('desktop', {
   listSources: () => ipcRenderer.invoke('desktop:list-sources'),

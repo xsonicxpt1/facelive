@@ -18,6 +18,14 @@ import {
 import type { CpuMedias, DesktopSource } from '../types/desktop';
 import { createOrderedBlobWriter } from '../utils/orderedBlobWriter';
 import { drawOverlayPresets } from '../utils/overlayPresets';
+import {
+  classificarCodecPainel,
+  lerDiagnosticoGpu,
+  testarH264Hardware,
+  type CodecPainelDiagnostico,
+  type GpuResumo,
+  type H264Diagnostico,
+} from '../utils/gpuDiagnostics';
 import { SilenceWatcher, clampGain } from '../utils/streamHelpers';
 import { createLiveDisplayStore, type LiveDisplayStore } from './liveDisplay';
 
@@ -1001,6 +1009,11 @@ export function useStreamEngine({
   const stoppingRef = useRef(false);
   const combinedStreamRef = useRef<MediaStream | null>(null);
   const recorderMimeRef = useRef('');
+  // Diagnostico de GPU e do codificador do painel da ultima live. Vai para o
+  // resumo no fim.
+  const gpuResumoRef = useRef<GpuResumo | null>(null);
+  const h264ResumoRef = useRef<H264Diagnostico | null>(null);
+  const codecPainelRef = useRef<CodecPainelDiagnostico | null>(null);
   const liveGenerationRef = useRef(0);
   const reconnectingRef = useRef(false);
   // A live ainda esta a arrancar (antes de o estado passar a 'live').
@@ -1346,8 +1359,20 @@ export function useStreamEngine({
       onLog('[AMBIENTE] Servidor backend indisponível para verificação.', 'warning');
     }
 
+    // Diagnostico de GPU e H.264 por hardware: fica no log da sessao.
+    const perfil = RESOLUTIONS[getConfig().resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
+    const [gpu, h264] = await Promise.all([lerDiagnosticoGpu(), testarH264Hardware(perfil)]);
+    onLog(
+      `[GPU] ${gpu.resumo.texto}.${gpu.resumo.aviso ? ` AVISO: ${gpu.resumo.aviso}` : ''}`,
+      gpu.resumo.aviso ? 'warning' : 'info',
+    );
+    onLog(
+      `[GPU] ${h264.texto}.${h264.aviso ? ` AVISO: ${h264.aviso}` : ''}`,
+      h264.aviso ? 'warning' : 'info',
+    );
+
     onEnvProblems(problems);
-  }, [onEnvProblems, onLog]);
+  }, [getConfig, onEnvProblems, onLog]);
 
   const getHiddenVideo = (
     ref: React.MutableRefObject<HTMLVideoElement | null>,
@@ -2544,9 +2569,31 @@ export function useStreamEngine({
         lowQualityWarnedRef.current = false;
         combinedStreamRef.current = combined;
         recorderMimeRef.current = mimeType;
+        // Diagnostico do painel: aceleracao grafica, H.264 por hardware e o
+        // codec real que o MediaRecorder vai usar. Fica guardado para o resumo.
+        const [gpuDiag, h264Diag] = await Promise.all([
+          lerDiagnosticoGpu(),
+          testarH264Hardware(profile),
+        ]);
+        const codecDiag = classificarCodecPainel(mimeType, h264Diag.suportado);
+        gpuResumoRef.current = gpuDiag.resumo;
+        h264ResumoRef.current = h264Diag;
+        codecPainelRef.current = codecDiag;
         onLog(
-          `[LIVE] Codec do painel: ${mimeType || 'predefinido do navegador'}.`,
-          'info',
+          `[GPU] ${gpuDiag.resumo.texto}.${
+            gpuDiag.resumo.aviso ? ` AVISO: ${gpuDiag.resumo.aviso}` : ''
+          }`,
+          gpuDiag.resumo.aviso ? 'warning' : 'info',
+        );
+        onLog(
+          `[GPU] ${h264Diag.texto}.${h264Diag.aviso ? ` AVISO: ${h264Diag.aviso}` : ''}`,
+          h264Diag.aviso ? 'warning' : 'info',
+        );
+        onLog(
+          `[LIVE] Codec do painel: ${codecDiag.texto}.${
+            codecDiag.aviso ? ` AVISO: ${codecDiag.aviso}` : ''
+          }`,
+          codecDiag.software ? 'warning' : 'info',
         );
 
         if (!fileMode) {
@@ -2793,6 +2840,32 @@ export function useStreamEngine({
         repetidas !== null && totalFrames !== null && totalFrames > 0
           ? (repetidas / totalFrames) * 100
           : null;
+      // Diagnostico de GPU e do codificador do painel desta live.
+      const gpuResumo = gpuResumoRef.current;
+      const h264Resumo = h264ResumoRef.current;
+      const codecPainel =
+        codecPainelRef.current ||
+        classificarCodecPainel(recorderMimeRef.current || '', h264Resumo?.suportado ?? null);
+      const h264Rotulo =
+        h264Resumo === null
+          ? ''
+          : h264Resumo.suportado === true
+            ? 'sim'
+            : h264Resumo.suportado === false
+              ? 'nao'
+              : 'indeterminado';
+      const avisosPainel: string[] = [];
+      if (codecPainel.software) {
+        avisosPainel.push(`codificador do painel em software (${codecPainel.nome})`);
+      }
+      if (gpuResumo?.aceleracao === 'software') {
+        avisosPainel.push('aceleracao grafica em software');
+      } else if (gpuResumo?.aceleracao === 'parcial') {
+        avisosPainel.push('aceleracao grafica parcial');
+      }
+      if (h264Resumo?.suportado === false && !codecPainel.software) {
+        avisosPainel.push('H.264 sem hardware');
+      }
       const partes = [
         formatarDuracao(segundos),
         `captura ${fpsMedio.toFixed(1)} fps`,
@@ -2803,7 +2876,12 @@ export function useStreamEngine({
         `${soma.lost} quedas de imagem`,
         `quadros desenhados ${soma.desenhados}`,
         `quadros enviados ${soma.enviados}`,
-        `codec do painel ${recorderMimeRef.current || 'predefinido do navegador'}`,
+        `codec do painel ${codecPainel.texto}`,
+        ...(gpuResumo ? [`aceleracao grafica ${gpuResumo.aceleracao}`] : []),
+        ...(h264Resumo ? [`H.264 por hardware ${h264Rotulo}`] : []),
+        ...(avisosPainel.length > 0
+          ? [`AVISO: ${avisosPainel.join('; ')} - veja a consola`]
+          : []),
         `ligacoes sem recodificar ${totais.semRecodificar}`,
         `ligacoes recodificadas ${totais.recodificadas}${
           totais.recodificadas > 0 && totais.codificador ? ` (${totais.codificador})` : ''

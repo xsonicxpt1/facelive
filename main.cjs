@@ -302,6 +302,41 @@ function registerMetricsIpc() {
   ipcMain.handle('metrics:cpu:stop', () => pararAmostragemCpu());
 }
 
+// Diagnostico de GPU: estado da aceleracao grafica do Chromium e placa usada.
+// Serve para o log e o resumo da live.
+async function gpuDiagnostics() {
+  let featureStatus = {};
+  try {
+    featureStatus = app.getGPUFeatureStatus() || {};
+  } catch {
+    featureStatus = {};
+  }
+  let devices = [];
+  try {
+    const info = await app.getGPUInfo('basic');
+    const lista = info && Array.isArray(info.gpuDevice) ? info.gpuDevice : [];
+    devices = lista.map((device) => {
+      const vendorId = Number(device && device.vendorId);
+      const deviceId = Number(device && device.deviceId);
+      return {
+        vendorId: Number.isFinite(vendorId) ? vendorId : null,
+        deviceId: Number.isFinite(deviceId) ? deviceId : null,
+        vendorString: String((device && device.vendorString) || ''),
+        deviceString: String((device && device.deviceString) || ''),
+        driverVersion: String((device && device.driverVersion) || ''),
+        active: Boolean(device && device.active),
+      };
+    });
+  } catch {
+    devices = [];
+  }
+  return { featureStatus, devices };
+}
+
+function registerGpuIpc() {
+  ipcMain.handle('gpu:info', () => gpuDiagnostics());
+}
+
 function registerCaptureIpc() {
   ipcMain.handle('desktop:list-sources', () => listCaptureSources());
 
@@ -793,6 +828,7 @@ async function start() {
   registerSecretsIpc();
   registerLogIpc();
   registerMetricsIpc();
+  registerGpuIpc();
 
   // Primeira linha do ficheiro: versao e sistema, para situar a sessao.
   escreverLog('');
