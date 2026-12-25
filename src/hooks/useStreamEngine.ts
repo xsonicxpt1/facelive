@@ -241,9 +241,9 @@ function desenharEspera(
   );
 }
 
-// Tempo maximo sem redesenhar a cena quando nada muda. E uma rede de
-// seguranca para mudancas que escapem a assinatura ou fontes sem contador:
-// no pior caso a cena e redesenhada 4 vezes por segundo, nunca 60.
+// Tempo maximo sem redesenhar quando a cena tem contagem da espera ou
+// relogio do overlay (mudam com o tempo). Nas outras cenas paradas nao ha
+// redesenho forcado: o canvas so e composto quando a cena fica suja.
 const REDRAW_SEGURANCA_MS = 250;
 
 // Espelho da pre-visualizacao: no maximo uma copia a cada 80 ms (cerca de
@@ -312,11 +312,12 @@ type VideoComContador = HTMLVideoElement & {
 
 // Conta as imagens novas que um video recebe. requestVideoFrameCallback
 // dispara uma vez por imagem nova entregue ao compositor, mesmo com o video
-// fora do DOM (os videos da cena nao estao na pagina). Devolve a funcao que
-// para a contagem.
+// fora do DOM (os videos da cena nao estao na pagina). Chama aoNovo em cada
+// imagem nova (para marcar a cena suja) e devolve a funcao que para a contagem.
 function seguirImagensNovas(
   video: HTMLVideoElement,
   seq: React.MutableRefObject<number>,
+  aoNovo?: () => void,
 ): () => void {
   const v = video as VideoComContador;
   if (typeof v.requestVideoFrameCallback !== 'function') {
@@ -327,6 +328,7 @@ function seguirImagensNovas(
   const passo = () => {
     if (!ativo) return;
     seq.current += 1;
+    if (aoNovo) aoNovo();
     try {
       handle = v.requestVideoFrameCallback!(passo);
     } catch {
@@ -346,22 +348,6 @@ function seguirImagensNovas(
       // ignore
     }
   };
-}
-
-// Assinatura das imagens de um video: o contador de requestVideoFrameCallback
-// mais o total de imagens do video (totalVideoFrames + imagens largadas).
-// Fica igual enquanto a fonte nao entrega imagem nova.
-function assinaturaDeImagens(video: HTMLVideoElement, seq: number): string {
-  let total = '';
-  if (typeof video.getVideoPlaybackQuality === 'function') {
-    try {
-      const q = video.getVideoPlaybackQuality();
-      total = `${q.totalVideoFrames + q.droppedVideoFrames}`;
-    } catch {
-      total = '';
-    }
-  }
-  return `${seq}/${total}`;
 }
 
 // Descreve o que a captura entrega mesmo: '1920x1080 a 30 fps'. O tamanho vem
@@ -981,11 +967,6 @@ export function useStreamEngine({
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
   const overlayImageRef = useRef<HTMLImageElement | null>(null);
   const overlayLoadedUrlRef = useRef<string>('');
-  // Versoes do overlay: sobem quando o URL muda e quando a imagem carrega ou
-  // falha. A assinatura da cena usa-as para redesenhar na hora certa.
-  const overlayUrlRef = useRef<string>('');
-  const overlayUrlVersionRef = useRef(0);
-  const overlayImageVersionRef = useRef(0);
 
   const screenStreamRef = useRef<MediaStream | null>(null);
   const sourcePickerResolveRef = useRef<((choice: SourceChoice | null) => void) | null>(null);
@@ -1047,11 +1028,19 @@ export function useStreamEngine({
   // muito abaixo dos enviados.
   const framesDesenhadosRef = useRef<number>(0);
   // Contadores de imagens novas da fonte e da webcam (sobem quando chega
-  // imagem nova). A assinatura da cena usa-os para saltar o redesenho quando
-  // nada mudou; os quadros continuam a sair a 60 fps pelo requestFrame.
+  // imagem nova). No caminho direto dao os quadros enviados; no canvas
+  // marcam a cena suja para a compor outra vez.
   const screenFrameSeqRef = useRef(0);
   const webcamFrameSeqRef = useRef(0);
-  const lastSceneKeyRef = useRef('');
+  // Marca de cena suja: fica verdadeira quando a cena muda (imagem nova da
+  // fonte ou da webcam, configuracao, alerta ou overlay). O canvas so e
+  // composto quando a marca esta verdadeira, ou na contagem e no relogio.
+  const cenaSujaRef = useRef(true);
+  // Ultima configuracao e ultimo alerta vistos pelo compositor, para marcar a
+  // cena suja sem construir uma assinatura em cada tick.
+  const ultimaConfigRef = useRef<StreamerConfig | null>(null);
+  const ultimoAlertaRef = useRef<string | null>(null);
+  // Momento do ultimo redesenho (limite de 250 ms com contagem ou relogio).
   const lastSceneDrawAtRef = useRef(0);
   const pararContadoresRef = useRef<Array<() => void>>([]);
   const statsWindowStartRef = useRef<number>(0);
@@ -1093,7 +1082,7 @@ export function useStreamEngine({
       if (overlayImageRef.current || overlayLoadedUrlRef.current) {
         overlayImageRef.current = null;
         overlayLoadedUrlRef.current = '';
-        overlayImageVersionRef.current += 1;
+        cenaSujaRef.current = true;
       }
       return;
     }
@@ -1103,15 +1092,14 @@ export function useStreamEngine({
       return;
     }
     overlayLoadedUrlRef.current = dataUrl;
-    overlayImageVersionRef.current += 1;
     const img = new Image();
     img.onload = () => {
       overlayImageRef.current = img;
-      overlayImageVersionRef.current += 1;
+      cenaSujaRef.current = true;
     };
     img.onerror = () => {
       overlayImageRef.current = null;
-      overlayImageVersionRef.current += 1;
+      cenaSujaRef.current = true;
     };
     img.src = dataUrl;
   }, []);
@@ -1393,7 +1381,11 @@ export function useStreamEngine({
       v.playsInline = true;
       v.autoplay = true;
       ref.current = v;
-      pararContadoresRef.current.push(seguirImagensNovas(v, imagensRef));
+      pararContadoresRef.current.push(
+        seguirImagensNovas(v, imagensRef, () => {
+          cenaSujaRef.current = true;
+        }),
+      );
     }
     return ref.current;
   };
@@ -1657,85 +1649,6 @@ export function useStreamEngine({
     enviarQuadroAtual();
   }, [enviarQuadroAtual, ensureOverlayImageLoaded, getAlertText, getConfig]);
 
-  // Assinatura do que aparece na cena: imagens novas da fonte e da webcam,
-  // alerta, configuracao e o que muda com o tempo (contagem da espera e
-  // relogio do overlay). Se a assinatura ficar igual, o canvas ja tem a cena
-  // certa e nao vale a pena redesenhar.
-  const chaveDaCena = useCallback(() => {
-    const cfg = getConfig();
-    const profile = RESOLUTIONS[cfg.resolution] || RESOLUTIONS[DEFAULT_RESOLUTION];
-    const partes: string[] = [
-      cfg.resolution || '',
-      `${profile.width}x${profile.height}`,
-      'texto',
-      cfg.overlay_text || '',
-      'cor',
-      cfg.overlay_color || '',
-      'alerta',
-      getAlertText().trim(),
-      cfg.alert_color || '',
-      cfg.alert_position || '',
-    ];
-
-    // O overlay pode ser uma imagem grande em data URL: compara-se a
-    // referencia e guarda-se so um numero de versao.
-    const overlayUrl = cfg.overlay_data_url || '';
-    if (overlayUrl !== overlayUrlRef.current) {
-      overlayUrlRef.current = overlayUrl;
-      overlayUrlVersionRef.current += 1;
-    }
-    partes.push(
-      'imagem',
-      String(overlayUrlVersionRef.current),
-      String(overlayImageVersionRef.current),
-      cfg.overlay_enabled ? 'ligada' : 'desligada',
-      String(cfg.overlay_opacity ?? 1),
-      cfg.overlay_position || '',
-      String(cfg.overlay_scale || 0),
-      String(overlayImageRef.current?.naturalWidth || 0),
-      String(overlayImageRef.current?.naturalHeight || 0),
-    );
-
-    const screenVid = screenVideoRef.current;
-    if (screenVid && screenVid.readyState >= 2 && screenVid.videoWidth > 0) {
-      partes.push(
-        'ecra',
-        assinaturaDeImagens(screenVid, screenFrameSeqRef.current),
-        `${screenVid.videoWidth}x${screenVid.videoHeight}`,
-      );
-    } else if (cfg.waiting_enabled) {
-      // A contagem da cena de espera muda a cada segundo.
-      const restante =
-        waitingUntilRef.current > 0 ? Math.max(0, waitingUntilRef.current - Date.now()) : 0;
-      partes.push('espera', String(Math.ceil(restante / 1000)), (cfg.waiting_text || '').trim());
-    } else {
-      partes.push('sem-ecra');
-    }
-
-    const webcamVid = webcamVideoRef.current;
-    if (cfg.webcam_enabled && webcamVid && webcamVid.readyState >= 2 && webcamVid.videoWidth > 0) {
-      partes.push(
-        'webcam',
-        assinaturaDeImagens(webcamVid, webcamFrameSeqRef.current),
-        `${webcamVid.videoWidth}x${webcamVid.videoHeight}`,
-        String(cfg.webcam_scale || 0),
-        cfg.webcam_position || '',
-        cfg.webcam_rounded ? 'arredondada' : 'direita',
-        cfg.webcam_mirror ? 'espelhada' : 'normal',
-      );
-    } else {
-      partes.push('sem-webcam');
-    }
-
-    const presets = Array.isArray(cfg.overlay_presets) ? cfg.overlay_presets : [];
-    partes.push('presets', presets.join(','));
-    if (presets.includes('relogio')) {
-      // O relogio do overlay muda a cada minuto.
-      partes.push('relogio', String(Math.floor(Date.now() / 60000)));
-    }
-    return partes.join('\u0000');
-  }, [getAlertText, getConfig]);
-
   const stopCompositorLoop = useCallback(() => {
     if (compositorTimerRef.current !== null) {
       window.clearTimeout(compositorTimerRef.current);
@@ -1752,7 +1665,9 @@ export function useStreamEngine({
     // Sem cena a correr nao ha contagem.
     waitingUntilRef.current = 0;
     // O proximo arranque desenha logo o primeiro quadro.
-    lastSceneKeyRef.current = '';
+    cenaSujaRef.current = true;
+    ultimaConfigRef.current = null;
+    ultimoAlertaRef.current = null;
     lastSceneDrawAtRef.current = 0;
   }, []);
 
@@ -1771,17 +1686,33 @@ export function useStreamEngine({
       const frameMs = 1000 / Math.max(5, fps);
       const tick = () => {
         const agora = performance.now();
-        const chave = chaveDaCena();
-        // Redesenha so quando algo muda (imagem nova da fonte ou da webcam,
-        // alerta, configuracao, contagem ou relogio). Sem mudanca, o quadro
-        // que ja esta no canvas segue para o codificador: o envio continua a
-        // 60 fps, sem o custo de compor a cena outra vez.
+        const cfg = getConfig();
+        const alerta = getAlertText().trim();
+        // Marca de cena suja: imagens novas da fonte e da webcam marcam-na no
+        // requestVideoFrameCallback; configuracao e alerta marcam-se aqui.
+        if (cfg !== ultimaConfigRef.current || alerta !== ultimoAlertaRef.current) {
+          ultimaConfigRef.current = cfg;
+          ultimoAlertaRef.current = alerta;
+          cenaSujaRef.current = true;
+        }
+        // A contagem da cena de espera e o relogio do overlay mudam com o
+        // tempo: nesses casos ha um redesenho de seguranca a cada 250 ms. Sem
+        // contagem nem relogio, a cena parada nao e redesenhada.
+        const screenVid = screenVideoRef.current;
+        const semEcra = !(
+          screenVid &&
+          screenVid.readyState >= 2 &&
+          screenVid.videoWidth > 0
+        );
+        const presets = Array.isArray(cfg.overlay_presets) ? cfg.overlay_presets : [];
+        const temTempo =
+          (cfg.waiting_enabled && semEcra) || presets.includes('relogio');
         const redesenhar =
-          chave !== lastSceneKeyRef.current ||
-          agora - lastSceneDrawAtRef.current >= REDRAW_SEGURANCA_MS;
+          cenaSujaRef.current ||
+          (temTempo && agora - lastSceneDrawAtRef.current >= REDRAW_SEGURANCA_MS);
         if (redesenhar) {
+          cenaSujaRef.current = false;
           drawCompositorFrame();
-          lastSceneKeyRef.current = chave;
           lastSceneDrawAtRef.current = agora;
         } else {
           enviarQuadroAtual();
@@ -1836,7 +1767,7 @@ export function useStreamEngine({
       tick();
       agendarJanela();
     },
-    [chaveDaCena, drawCompositorFrame, enviarQuadroAtual, getConfig, onLog, stopCompositorLoop],
+    [drawCompositorFrame, enviarQuadroAtual, getAlertText, getConfig, onLog, stopCompositorLoop],
   );
 
   const stopWebcamStream = useCallback(() => {
