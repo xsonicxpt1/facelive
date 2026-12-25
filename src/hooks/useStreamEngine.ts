@@ -246,6 +246,12 @@ function desenharEspera(
 // redesenho forcado: o canvas so e composto quando a cena fica suja.
 const REDRAW_SEGURANCA_MS = 250;
 
+// Cena parada no caminho canvas: o MediaRecorder so recebe uma imagem nova
+// quando o canvas e desenhado. Em vez de pedir a mesma imagem em todos os
+// ticks, pede-se uma a cada 500 ms para o envio continuar vivo e com
+// timestamps. Quando a cena fica suja volta o ritmo do perfil.
+const QUADRO_PARADO_MS = 500;
+
 // Espelho da pre-visualizacao: no maximo uma copia a cada 80 ms (cerca de
 // 12 fps), dentro da faixa de 10 a 15 fps. Entre copias o canvas do painel
 // fica com a ultima imagem, sem custo.
@@ -1021,8 +1027,10 @@ export function useStreamEngine({
   // Tamanho real do video que o painel entrega (faixa direta ou canvas).
   const painelDimensoesRef = useRef({ width: 0, height: 0 });
   const startedAtRef = useRef<number>(0);
-  // Quadros entregues ao codificador do painel: um por tick, mesmo quando a
-  // cena nao e redesenhada. Da o fps de captura e as quedas.
+  // Quadros entregues ao codificador do painel no caminho canvas: um por
+  // desenho e um a cada QUADRO_PARADO_MS em cena parada. Da o fps de captura
+  // e as quedas. Na gravacao de teste (captureStream a fps fixo) conta um por
+  // tick. No caminho direto nao e usado.
   const framesEnviadosRef = useRef<number>(0);
   // Quadros em que a cena foi composta outra vez. Com a cena parada fica
   // muito abaixo dos enviados.
@@ -1042,6 +1050,15 @@ export function useStreamEngine({
   const ultimoAlertaRef = useRef<string | null>(null);
   // Momento do ultimo redesenho (limite de 250 ms com contagem ou relogio).
   const lastSceneDrawAtRef = useRef(0);
+  // Caminho canvas: momento do ultimo quadro pedido ao MediaRecorder
+  // (desenho ou imagem repetida de cena parada).
+  const ultimoQuadroPedidoAtRef = useRef(0);
+  // Ticks da janela de stats em que a cena estava parada no canvas (envio
+  // reduzido de proposito). Servem para nao contar quedas nem avaliar a
+  // qualidade nesses periodos.
+  const ticksParadosRef = useRef(0);
+  // Aviso unico no log por arranque do compositor quando a cena para.
+  const avisoCenaParadaRef = useRef(false);
   const pararContadoresRef = useRef<Array<() => void>>([]);
   const statsWindowStartRef = useRef<number>(0);
   // Cache das linhas do banner de alerta, para nao medir texto em cada frame.
@@ -1401,9 +1418,10 @@ export function useStreamEngine({
     return compositorCanvasRef.current;
   };
 
-  // Entrega ao MediaRecorder o quadro que esta no canvas e conta-o. Corre em
-  // todos os ticks, mesmo quando a cena nao e redesenhada: o envio continua a
-  // 60 fps, com o canvas a repetir a ultima cena.
+  // Entrega ao MediaRecorder o quadro que esta no canvas e conta-o. Cada
+  // redesenho chama isto; em cena parada o tick chama-o so a cada
+  // QUADRO_PARADO_MS. Na gravacao de teste (sem faixa de captura explicita) o
+  // tick chama-o em todos os ticks, so para contar.
   const enviarQuadroAtual = useCallback(() => {
     framesEnviadosRef.current += 1;
     // Captura explicita: uma imagem por cada composicao. Assim o
@@ -1669,11 +1687,16 @@ export function useStreamEngine({
     ultimaConfigRef.current = null;
     ultimoAlertaRef.current = null;
     lastSceneDrawAtRef.current = 0;
+    ultimoQuadroPedidoAtRef.current = 0;
+    ticksParadosRef.current = 0;
   }, []);
 
   const startCompositorLoop = useCallback(
     (fps: number) => {
       stopCompositorLoop();
+      ultimoQuadroPedidoAtRef.current = performance.now();
+      ticksParadosRef.current = 0;
+      avisoCenaParadaRef.current = false;
       // A contagem da cena de espera comeca com a cena.
       const cfg = getConfig();
       waitingUntilRef.current = cfg.waiting_enabled
@@ -1714,7 +1737,26 @@ export function useStreamEngine({
           cenaSujaRef.current = false;
           drawCompositorFrame();
           lastSceneDrawAtRef.current = agora;
+          ultimoQuadroPedidoAtRef.current = agora;
+        } else if (captureTrackRef.current) {
+          // Cena parada no canvas: nao pedir a mesma imagem em todos os
+          // ticks. Um quadro a cada QUADRO_PARADO_MS mantem o envio vivo;
+          // o ritmo do perfil volta logo que a cena fica suja.
+          ticksParadosRef.current += 1;
+          if (!avisoCenaParadaRef.current) {
+            avisoCenaParadaRef.current = true;
+            onLog(
+              `[CENA] Cena parada no canvas: 1 imagem a cada ${QUADRO_PARADO_MS} ms ao MediaRecorder ate a cena mudar.`,
+              'info',
+            );
+          }
+          if (agora - ultimoQuadroPedidoAtRef.current >= QUADRO_PARADO_MS) {
+            ultimoQuadroPedidoAtRef.current = agora;
+            enviarQuadroAtual();
+          }
         } else {
+          // Gravacao de teste (captureStream a fps fixo): a faixa entrega as
+          // imagens sozinha; o tick so conta os quadros.
           enviarQuadroAtual();
         }
       };
@@ -2667,6 +2709,7 @@ export function useStreamEngine({
         startedAtRef.current = Date.now();
         framesEnviadosRef.current = 0;
         framesDesenhadosRef.current = 0;
+        ticksParadosRef.current = 0;
         ultimoSeqEcraRef.current = screenFrameSeqRef.current;
         alertaDiretoAvisadoRef.current = false;
         statsWindowStartRef.current = Date.now();
@@ -3247,14 +3290,27 @@ export function useStreamEngine({
           alertaDiretoAvisadoRef.current = false;
         }
       }
+      // Caminho canvas: houve ticks de cena parada nesta janela. Nesse modo
+      // o envio e reduzido de proposito (1 imagem a cada 500 ms), por isso o
+      // fps baixo e as quedas nao sao falha.
+      const ticksParados = ticksParadosRef.current;
+      const envioReduzido = captureTrackRef.current !== null && ticksParados > 0;
       const actualFps = enviadosJanela / dtSec;
       const actualKbps = (recordedBytesWindowRef.current * 8) / 1000 / dtSec;
-      const speed = profile.fps > 0 ? Math.min(1.0, actualFps / profile.fps) : 1.0;
+      const fpsMostrado = envioReduzido ? profile.fps : actualFps;
+      const speed = envioReduzido
+        ? 1.0
+        : profile.fps > 0
+          ? Math.min(1.0, actualFps / profile.fps)
+          : 1.0;
 
       // Qualidade em baixo: bitrate e fps muito abaixo do pedido, durante 20 s.
       const kbpsBaixo = actualKbps < profile.bitrate * QUALITY_KBPS_RATIO;
       const fpsBaixo = actualFps < profile.fps * QUALITY_FPS_RATIO;
-      if (runStateRef.current === 'live' && kbpsBaixo && fpsBaixo) {
+      if (envioReduzido) {
+        // Em cena parada o bitrate e o fps caem por opcao: nao avalia.
+        lowQualitySecondsRef.current = 0;
+      } else if (runStateRef.current === 'live' && kbpsBaixo && fpsBaixo) {
         lowQualitySecondsRef.current += dtSec;
       } else {
         lowQualitySecondsRef.current = 0;
@@ -3275,15 +3331,19 @@ export function useStreamEngine({
 
       // Soma para o resumo do fim da live.
       const soma = sessionSumRef.current;
+      const esperadoJanela = Math.round(profile.fps * dtSec);
+      const perdidosNaJanela = envioReduzido
+        ? Math.max(0, esperadoJanela - (enviadosJanela + ticksParados))
+        : Math.max(0, esperadoJanela - enviadosJanela);
       soma.enviados += enviadosJanela;
       soma.desenhados += framesDesenhadosRef.current;
       soma.bytes += recordedBytesWindowRef.current;
-      soma.lost += Math.max(0, Math.round(profile.fps * dtSec) - enviadosJanela);
+      soma.lost += perdidosNaJanela;
       soma.seconds += dtSec;
 
       liveDisplay.set({
         stats: {
-          fps: actualFps,
+          fps: fpsMostrado,
           bitrateKbps: actualKbps > 0 ? actualKbps : profile.bitrate,
           speed,
           droppedFrames: 0,
@@ -3292,6 +3352,7 @@ export function useStreamEngine({
 
       framesEnviadosRef.current = 0;
       framesDesenhadosRef.current = 0;
+      ticksParadosRef.current = 0;
       recordedBytesWindowRef.current = 0;
       statsWindowStartRef.current = now;
     }, 1000);

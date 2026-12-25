@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.51 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.52 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.51** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.52** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -210,7 +210,7 @@ A composição da cena continua a correr com a janela da app tapada pelo jogo ou
 
 O ritmo dos quadros vem de um relógio num Web Worker: o worker agenda cada tick com um relógio absoluto e só agenda o seguinte depois de o painel confirmar o anterior. Uma pausa do painel não junta ticks em rajada e o ritmo não depende do temporizador da janela. No arranque da cena a consola mostra `[CENA] Relogio de quadros: Web Worker (60 fps).` (ou `(15 fps)` na pré-visualização). Sem Web Worker, mostra `[CENA] Relogio de quadros: temporizador da janela (60 fps).` e o ritmo continua com o temporizador da janela.
 
-Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro. Os quadros continuam a sair para o codificador à taxa do perfil (30 ou 60 fps), por isso o envio e o resumo ficam iguais. A composição usa uma marca de cena suja: quando chega imagem nova do ecrã ou da webcam, quando o banner de alerta muda, quando a configuração ou o overlay mudam, a marca fica suja e a cena é composta outra vez. Sem contagem da cena de espera nem relógio do overlay não há redesenho periódico: a cena parada fica com o mesmo quadro no canvas e só é composta quando a marca fica suja. Com contagem ou relógio, há um redesenho de segurança a cada 250 ms. No resumo no fim da live, `quadros desenhados` fica muito abaixo de `quadros enviados` com a cena parada (veja a secção 8).
+Com a cena parada (menu aberto, jogo em pausa ou ecrã sem mudanças), o painel não volta a desenhar o mesmo quadro e, no caminho canvas, também não pede a mesma imagem ao MediaRecorder em todos os ticks. Pede só uma imagem a cada 500 ms para o envio continuar vivo e volta ao ritmo do perfil (30 ou 60 fps) logo que a cena fica suja. A consola mostra uma vez `[CENA] Cena parada no canvas: 1 imagem a cada 500 ms ao MediaRecorder ate a cena mudar.` A composição usa uma marca de cena suja: quando chega imagem nova do ecrã ou da webcam, quando o banner de alerta muda, quando a configuração ou o overlay mudam, a marca fica suja e a cena é composta outra vez. Sem contagem da cena de espera nem relógio do overlay não há redesenho periódico: a cena parada fica com o mesmo quadro no canvas e só é composta quando a marca fica suja. Com contagem ou relógio, há um redesenho de segurança a cada 250 ms. Nos períodos de cena parada o painel não avalia o aviso de qualidade nem conta quedas de imagem: o fps e o bitrate baixos são propositados. Na barra do topo mostra o fps do perfil e 1.00x nesses períodos. No resumo no fim da live, `quadros desenhados` fica muito abaixo de `quadros enviados` com a cena parada (veja a secção 8).
 
 ### Níveis e volumes
 
@@ -368,18 +368,18 @@ Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps 
 
 Acima de 5% a imagem pode ficar aos saltos. O aviso `More than 1000 frames duplicated` na consola é o FFmpeg a dizer que já repetiu mais de 1000 imagens para manter a taxa; veja a percentagem no resumo.
 
-Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só aparece depois de o FFmpeg fechar. Com a cena parada, o painel reenvia o último quadro em vez de o desenhar outra vez; o envio continua à taxa do perfil.
+Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só aparece depois de o FFmpeg fechar. Com a cena parada, o painel não volta a desenhar o quadro e, no caminho canvas, só reenvia o último quadro a cada 500 ms; o envio volta à taxa do perfil quando a cena mexe. No caminho direto e na gravação de teste o envio mantém-se.
 
-**Quadros desenhados** conta as vezes que o painel compôs a cena outra vez. **Quadros enviados** conta os quadros entregues ao codificador do painel: um por cada tick, mesmo quando a cena não é redesenhada. Com a cena parada e sem contagem nem relógio, `quadros desenhados` fica em 1 (o primeiro quadro) até algo mudar; não há redesenho periódico. Com a contagem da cena de espera ou o relógio do overlay ligados, há um redesenho de segurança até 4 vezes por segundo. Com a cena sempre a mexer, como o jogo em movimento, os dois ficam perto um do outro. Numa live de 2 min a 60 fps com a cena parada sem contagem nem relógio, o esperado é cerca de 7200 `quadros enviados` e 1 `quadro desenhado`. Se `quadros desenhados` ficar perto de `quadros enviados`, a cena está a ser composta em todos os quadros. No caminho direto, `quadros desenhados` fica em 0 e `quadros enviados` conta as imagens novas que a fonte do ecrã entregou.
+**Quadros desenhados** conta as vezes que o painel compôs a cena outra vez. **Quadros enviados** conta os quadros entregues ao codificador do painel: no caminho canvas, um por cada desenho e, com a cena parada, um a cada 500 ms; na gravação de teste, um por cada tick. Com a cena parada e sem contagem nem relógio, `quadros desenhados` fica em 1 (o primeiro quadro) até algo mudar; não há redesenho periódico. Com a contagem da cena de espera ou o relógio do overlay ligados, há um redesenho de segurança até 4 vezes por segundo. Com a cena sempre a mexer, como o jogo em movimento, os dois ficam perto um do outro. Numa live de 2 min a 60 fps com a cena parada sem contagem nem relógio, no caminho canvas o esperado é cerca de 240 `quadros enviados` (1 a cada 500 ms), sem quedas de imagem, e 1 `quadro desenhado`. Se `quadros desenhados` ficar perto de `quadros enviados`, a cena está a ser composta em todos os quadros. No caminho direto, `quadros desenhados` fica em 0 e `quadros enviados` conta as imagens novas que a fonte do ecrã entregou.
 
-**Quedas de imagem** contam os frames que a cena devia ter enviado e não enviou. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
+**Quedas de imagem** contam os frames que a cena devia ter enviado e não enviou, sem contar os períodos de cena parada no caminho canvas. Um valor alto numa live longa quer dizer que o PC não acompanhou a qualidade escolhida.
 
 **Atualizar.** Quando ha versao nova, aparece no cabecalho o botao **Atualizar para vX**. Ao clicar, a app descarrega a atualizacao e instala sozinha: fecha, instala e volta a abrir. O download so comeca com este clique.
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.51. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.51).`
+- `[UPDATE] Versao nova disponivel: 1.2.52. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.52).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -389,9 +389,9 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.51...`
-- `[UPDATE] Versao 1.2.51 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.51. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.52...`
+- `[UPDATE] Versao 1.2.52 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.52. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
