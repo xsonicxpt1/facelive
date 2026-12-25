@@ -560,3 +560,47 @@ Notas:
 19. Depois do primeiro teste de codificador existe `%APPDATA%\react-example\encoder-probes.json`. Numa live seguinte (ou depois de fechar e abrir a app), o mesmo codificador e perfil não volta a ser testado: o tempo do teste mostrado é o mesmo do primeiro teste.
 20. Numa ligação recodificada com a fonte a menos fps que o perfil (por exemplo um jogo a 45 fps no perfil 60), o resumo mostra `envio` perto dos 45 fps e `FFmpeg repetiu 0 imagens`; os keyframes continuam a cada 2 s.
 21. A pasta de instalacao tem `resources\app-update.yml` (no zip, `win-unpacked\resources\app-update.yml`). Depois de instalar a 1.2.61 (ou a 1.2.60) por cima de uma versao antiga, o botao Atualizar ja nao mostra o erro `ENOENT ... app-update.yml`.
+
+## 15. Teste da atualizacao: 1.2.60 por cima da 1.2.47
+
+Objetivo: confirmar que a 1.2.60 instalada por cima da 1.2.47 descarrega e instala a versao seguinte pelo botao **Atualizar**, sem o erro `ENOENT ... resources\app-update.yml`.
+
+Antes de comecar:
+
+- A 1.2.47 tem de estar instalada.
+- A release `portable` tem de ter uma versao mais nova do que a instalada. Com a 1.2.60 instalada, o download esperado e a 1.2.61. Se instalar a 1.2.61 (em vez da 1.2.60), o botao **Atualizar** so aparece quando a release tiver uma versao mais nova do que a 1.2.61.
+- A release `portable` so guarda a versao mais recente: os ficheiros da 1.2.60 foram substituidos pelos da 1.2.61. Use o `FB-Live-Streamer-Setup.exe` 1.2.60 ou o `FB-Live-Streamer-Windows.zip` 1.2.60 que ja tenha guardado. O zip 1.2.60 tambem esta no artefacto do run 51719044889 do GitHub Actions.
+- Os caminhos abaixo usam a instalacao por utilizador (`%LOCALAPPDATA%\Programs\FB Live Streamer`). Se instalou noutra pasta, ajuste o caminho.
+
+1. Com a 1.2.47 instalada, abra o Prompt de Comando e registe:
+   - `dir "%LOCALAPPDATA%\Programs\FB Live Streamer\resources\app-update.yml"` — o esperado e dizer que o ficheiro nao existe.
+   - `dir "%LOCALAPPDATA%\react-example-updater"` — registe se a pasta existe e o que tem.
+   - A versao na app: 1.2.47.
+2. Feche a app.
+3. Instale a 1.2.60 por cima da 1.2.47: execute o Setup.exe 1.2.60 e instale na mesma pasta, ou extraia o zip 1.2.60 por cima da pasta de instalacao. Nao desinstale a 1.2.47 antes.
+4. Abra a app e confirme a versao 1.2.60.
+5. Registe o ficheiro que o electron-updater le no download:
+   - `dir "%LOCALAPPDATA%\Programs\FB Live Streamer\resources\app-update.yml"` — o ficheiro tem de existir.
+   - `type "%LOCALAPPDATA%\Programs\FB Live Streamer\resources\app-update.yml"` — o esperado e `provider: github`, `owner: xsonicxpt1`, `repo: facelive`, `releaseType: release` e `updaterCacheDirName: react-example-updater`.
+6. Se houver uma live ou gravacao a decorrer, pare primeiro.
+7. Clique em **Verificar atualizacoes** no cabecalho e copie as linhas `[UPDATE]` da consola. O esperado e `[UPDATE] Versao nova disponivel: 1.2.61. Clique em Atualizar para instalar.`
+8. Clique em **Atualizar** e copie as linhas `[UPDATE]` ate a app fechar e voltar a abrir. O esperado, por esta ordem:
+   - `[UPDATE] A descarregar a versao 1.2.61...`
+   - `[UPDATE] Versao 1.2.61 descarregada.`
+   - `[UPDATE] A instalar a versao 1.2.61. A app fecha e volta a abrir sozinha.`
+   - Nao pode aparecer `[UPDATE] Falha ao descarregar: ENOENT ... app-update.yml`.
+9. Depois de a app reabrir sozinha, confirme a versao 1.2.61.
+10. Registe o estado final:
+    - `dir "%LOCALAPPDATA%\Programs\FB Live Streamer\resources\app-update.yml"` — o ficheiro continua presente.
+    - `dir /s "%LOCALAPPDATA%\react-example-updater"` — copie a listagem completa (pastas, ficheiros e tamanhos). Esta pasta e a cache do electron-updater, com o nome `react-example-updater` lido de `app-update.yml`. Registe o que ela tem antes do download (passo 1) e depois de atualizar (este passo).
+
+Registo a enviar:
+
+- Bloco completo das linhas `[UPDATE]`, desde **Verificar atualizacoes** ate a app reabrir.
+- Resultado dos comandos `dir` e `type` ao `app-update.yml` (antes e depois).
+- Listagem completa de `%LOCALAPPDATA%\react-example-updater` (antes e depois).
+- Versao antes (1.2.47), depois de instalar (1.2.60) e depois de atualizar (1.2.61).
+- Hora do teste, tempo aproximado do download e se apareceu pedido de administrador (UAC) ou aviso do antivirus.
+- Se falhar, copie a linha de erro tal como aparece.
+
+Passa se: o ficheiro `resources\app-update.yml` existir depois de instalar a 1.2.60, a app mostrar as linhas `[UPDATE]` esperadas sem `ENOENT`, o botao **Atualizar** fechar e reabrir a app sozinho na 1.2.61, e a pasta `%LOCALAPPDATA%\react-example-updater` ter o registo do download (o nome exato dos ficheiros depende do electron-updater; copie a listagem).
