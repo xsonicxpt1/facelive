@@ -1,6 +1,6 @@
 # FB Live Streamer
 
-Aplicação Windows (Electron + React) para fazer lives no Facebook por RTMPS, com captura de ecrã/jogo, webcam, overlay PNG, alertas e gravação em MP4.
+Aplicação Windows (Electron + React) para fazer lives no Facebook por RTMPS, com captura de ecrã/jogo, webcam, overlay PNG, alertas no vídeo e gravação em WebM.
 
 ![FB Live Streamer](docs/print.png)
 
@@ -8,8 +8,9 @@ Aplicação Windows (Electron + React) para fazer lives no Facebook por RTMPS, c
 
 - Envio direto para o Facebook por Stream Key (RTMPS), sem Access Token.
 - Captura de ecrã, janela de jogo e áudio do sistema.
-- Webcam, overlay PNG/moldura, alertas e galeria de overlays.
-- Gravação em MP4 em paralelo com a live.
+- Webcam, overlay PNG/moldura, galeria de overlays e alertas no vídeo (F11 e Graph API).
+- Gravação em WebM no disco (botão Gravar), sem Stream Key.
+- API do Facebook opcional para criar/encerrar a live e receber alertas automáticos.
 - Aviso de qualidade (bitrate e fps) e reconexão automática.
 - Atualização automática a partir da release `portable` deste repositório.
 

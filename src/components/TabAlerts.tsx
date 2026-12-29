@@ -318,6 +318,23 @@ function SomDoAlerta({
 function BannerAoVivo({ config, onChangeConfig }: SubProps) {
   return (
     <>
+      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+        <input
+          type="checkbox"
+          checked={config.alert_banner_enabled !== false}
+          onChange={(e) => onChangeConfig('alert_banner_enabled', e.target.checked)}
+          className="mt-0.5 w-4 h-4 accent-[#2f6fed] cursor-pointer"
+        />
+        <span className="text-sm text-white">
+          Mostrar alertas no vídeo
+          <span className="block text-[11px] text-[#9a9aa5] leading-relaxed mt-0.5">
+            O banner entra na live, na gravação e na pré-visualização. Ligado, a cena usa o canvas; desligado,
+            a cena só de ecrã pode seguir sem canvas (mais leve) e o alerta fica só na janela do
+            programa.
+          </span>
+        </span>
+      </label>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-medium text-[#d5d5dd] mb-1">
@@ -357,7 +374,8 @@ function BannerAoVivo({ config, onChangeConfig }: SubProps) {
       </div>
 
       <p className="text-[11px] text-[#9a9aa5]">
-        O banner aparece no vídeo durante 5 segundos.
+        Com a opção ligada, o banner entra na imagem durante 5 segundos. Vários alertas seguidos
+        aparecem um a um, sem se perderem.
       </p>
     </>
   );

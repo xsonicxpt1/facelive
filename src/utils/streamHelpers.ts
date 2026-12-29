@@ -91,6 +91,8 @@ export function loadConfig(): StreamerConfig {
         ? base.waiting_text.slice(0, 40)
         : DEFAULT_CONFIG.waiting_text;
     base.api_advanced = Boolean(base.api_advanced);
+    // Ligado por omissao; so fica desligado se a configuracao guardada o disser.
+    base.alert_banner_enabled = base.alert_banner_enabled !== false;
     if (!base.alert_sound) {
       base.alert_sound = DEFAULT_ALERT_SOUND_LABEL;
     }

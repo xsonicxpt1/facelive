@@ -1,7 +1,7 @@
 import type { OverlayPresetId } from '../utils/overlayPresets';
 
 export const APP_NAME = 'FB Live Streamer';
-export const APP_VERSION = '1.2.61';
+export const APP_VERSION = '1.2.62';
 
 export const MAX_GAIN = 1.5;
 export const LEVEL_SOUND_PEAK = 0.03;
@@ -102,7 +102,6 @@ export interface StreamerConfig {
   waiting_text: string;
   resolution: string;
   encoder: string;
-  output_mode: 'live' | 'file';
   output_file: string;
   // Modo avancado: liga a API do Facebook (Access Token). Desligado por
   // omissao, porque a app funciona so com a Stream Key.
@@ -119,6 +118,10 @@ export interface StreamerConfig {
   alert_sound: string;
   alert_sound_data_url: string;
   alert_sound_enabled: boolean;
+  // Desenha o banner do alerta no video. Ligado por omissao: a cena usa o
+  // canvas para o banner entrar na live e na gravacao. Desligado permite o
+  // caminho direto sem canvas em cenas so de ecra (mais leve, sem banner).
+  alert_banner_enabled: boolean;
   alert_position: AlertPosition;
   alert_color: string;
 }
@@ -152,7 +155,6 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   waiting_text: 'A live começa em',
   resolution: DEFAULT_RESOLUTION,
   encoder: DEFAULT_ENCODER,
-  output_mode: 'live',
   output_file: 'teste_stream.webm',
   api_advanced: false,
   access_token: '',
@@ -167,6 +169,7 @@ export const DEFAULT_CONFIG: StreamerConfig = {
   alert_sound: DEFAULT_ALERT_SOUND_LABEL,
   alert_sound_data_url: '',
   alert_sound_enabled: true,
+  alert_banner_enabled: true,
   alert_position: 'Topo Centro',
   alert_color: '#2f6fed',
 };

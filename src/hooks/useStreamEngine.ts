@@ -1598,7 +1598,7 @@ export function useStreamEngine({
     }
 
     // 4. Alert Banner (wrapped cleanly inside canvas)
-    const alertText = getAlertText().trim();
+    const alertText = cfg.alert_banner_enabled !== false ? getAlertText().trim() : '';
     if (alertText) {
       ctx.save();
       ctx.font = `bold ${profile.font}px Arial, system-ui, sans-serif`;
@@ -2519,14 +2519,11 @@ export function useStreamEngine({
         // Cena so de ecra: sem webcam, overlays, banner nem cena de espera.
         // Nesse caso a faixa capturada vai direta para o MediaRecorder, com o
         // audio do mixer, sem canvas nem relogio de quadros. Com qualquer
-        // camada na cena, fica o canvas.
-        const alertaAtivo = getAlertText().trim() !== '';
-        const alertasAutomaticos =
-          cfg.api_advanced &&
-          (cfg.alert_followers ||
-            cfg.alert_supporters ||
-            cfg.alert_stars ||
-            cfg.alert_engagement);
+        // camada na cena, fica o canvas. Com "Mostrar alertas no video"
+        // ligado (predefinicao), o canvas fica sempre, para o banner entrar
+        // na live; o caminho direto fica so para quem desliga os alertas no
+        // video.
+        const alertasNoVideo = cfg.alert_banner_enabled !== false;
         const capturaVideo = screenVideoRef.current;
         const origemEcra = screenStreamRef.current;
         const trackEcra = origemEcra?.getVideoTracks()[0];
@@ -2548,8 +2545,7 @@ export function useStreamEngine({
         if (Array.isArray(cfg.overlay_presets) && cfg.overlay_presets.length > 0) {
           motivosCanvas.push('overlays da galeria');
         }
-        if (alertaAtivo) motivosCanvas.push('banner ativo');
-        else if (alertasAutomaticos) motivosCanvas.push('alertas automaticos ligados');
+        if (alertasNoVideo) motivosCanvas.push('alertas no video');
         if (cfg.waiting_enabled) motivosCanvas.push('cena de espera');
         if (!capturaPronta) {
           motivosCanvas.push('captura sem imagem');
@@ -3292,11 +3288,15 @@ export function useStreamEngine({
         : framesEnviadosRef.current;
       if (caminhoDiretoRef.current) {
         ultimoSeqEcraRef.current = screenFrameSeqRef.current;
-        const bannerAtivo = getAlertText().trim() !== '';
+        // So avisa se os alertas no video foram ligados depois de a live
+        // arrancar em caminho direto; com a opcao desligada o banner fica
+        // fora do video de proposito.
+        const bannerAtivo =
+          cfg.alert_banner_enabled !== false && getAlertText().trim() !== '';
         if (bannerAtivo && !alertaDiretoAvisadoRef.current) {
           alertaDiretoAvisadoRef.current = true;
           onLog(
-            '[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas).',
+            '[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas). Pare a live e ligue "Mostrar alertas no video" antes de iniciar.',
             'warning',
           );
         } else if (!bannerAtivo) {

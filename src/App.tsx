@@ -30,6 +30,10 @@ import {
   secureStoreKind,
 } from './utils/secureStore';
 
+// Limite da fila de alertas: alertas seguidos esperam a sua vez em vez de
+// substituirem o que esta no ecra.
+const ALERT_QUEUE_MAX = 10;
+
 export default function App() {
   const [config, setConfig] = useState<StreamerConfig>(() => loadConfig());
   const [activeTab, setActiveTab] = useState<AppTab>('stream');
@@ -47,6 +51,7 @@ export default function App() {
   const configRef = useRef<StreamerConfig>(config);
   const toastTextRef = useRef('');
   const toastTimerRef = useRef<number | null>(null);
+  const alertQueueRef = useRef<Array<{ text: string; playSound: boolean }>>([]);
   const logIdRef = useRef(1);
   const initializedRef = useRef(false);
 
@@ -163,28 +168,54 @@ export default function App() {
     onSessionStopped: handleSessionStopped,
   });
 
+  // Mostra um alerta e agenda o seguinte da fila. Cada alerta fica 5 s no
+  // ecra e no video; alertas seguidos (por exemplo varias estrelas na mesma
+  // leitura da API) aparecem um a um em vez de se sobreporem.
+  const mostrarAlerta = useCallback(
+    (text: string, playSound: boolean) => {
+      const show = (t: string, som: boolean) => {
+        toastTextRef.current = t;
+        setToastText(t);
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        toastTimerRef.current = window.setTimeout(() => {
+          toastTimerRef.current = null;
+          const next = alertQueueRef.current.shift();
+          if (next) {
+            show(next.text, next.playSound);
+          } else {
+            toastTextRef.current = '';
+            setToastText('');
+          }
+        }, ALERT_DISPLAY_MS);
+
+        if (som && configRef.current.alert_sound_enabled) {
+          void engine.playAlertSound(true);
+        }
+        appendLog(`[ALERTA] ${t}`, 'info');
+      };
+      show(text, playSound);
+    },
+    [appendLog, engine],
+  );
+
   const triggerAlert = useCallback(
     (text: string, playSound = true) => {
       const clean = text.replace(/\s+/g, ' ').trim();
       if (!clean) return;
 
-      toastTextRef.current = clean;
-      setToastText(clean);
+      // Ja ha um alerta no ecra: fica na fila para aparecer a seguir.
       if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+        if (alertQueueRef.current.length >= ALERT_QUEUE_MAX) {
+          alertQueueRef.current.shift();
+        }
+        alertQueueRef.current.push({ text: clean, playSound });
+        return;
       }
-      toastTimerRef.current = window.setTimeout(() => {
-        toastTextRef.current = '';
-        setToastText('');
-        toastTimerRef.current = null;
-      }, ALERT_DISPLAY_MS);
-
-      if (playSound && configRef.current.alert_sound_enabled) {
-        void engine.playAlertSound(true);
-      }
-      appendLog(`[ALERTA] ${clean}`, 'info');
+      mostrarAlerta(clean, playSound);
     },
-    [appendLog, engine],
+    [mostrarAlerta],
   );
 
   const handleApiAlert = useCallback(

@@ -1,6 +1,6 @@
 # Guia de teste — FB Live Streamer no Windows
 
-Versão 1.2.61 (app desktop). Teste em cerca de 15 minutos.
+Versão 1.2.62 (app desktop). Teste em cerca de 15 minutos.
 
 O programa abre num painel local. Não precisa de Python nem de instalar bibliotecas.
 
@@ -35,7 +35,7 @@ O Windows pode mostrar o aviso do SmartScreen. Clique em **Mais informações > 
 2. Extraia o zip.
 3. Execute `FB Live Streamer.exe`.
 
-**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.61** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
+**Esperado:** a janela abre com o título **FB LIVE STREAMER**, a versão **v1.2.62** e o botão **Ver release** no cabeçalho, o estado **● PARADO** e os separadores **Transmissão**, **Pré-visualização**, **Alertas & API** e **Consola/Logs**.
 
 ## 2. Dar permissões
 
@@ -67,7 +67,7 @@ A Stream Key só é pedida para **Iniciar Live**. O botão **Gravar** funciona s
 2. Copie a **Stream Key**.
 3. Cole no campo **Stream Key do Facebook** e clique em **Iniciar Live**.
 
-No modo Stream Key, o cartão **Live no Facebook** não mostra **Criar live**, **Estado** nem **Encerrar**, e não há alertas automáticos. O **Testar Alerta (F11)** continua a funcionar. No fim, termine também a live no Live Producer.
+No modo Stream Key, o cartão **Live no Facebook** não mostra **Criar live**, **Estado** nem **Encerrar**, e não há alertas automáticos. O **Testar Alerta (F11)** continua a funcionar e o banner entra no vídeo (com **Mostrar alertas no vídeo** ligado, que é a predefinição). No fim, termine também a live no Live Producer.
 
 ### Ligar a API do Facebook (opcional)
 
@@ -178,11 +178,9 @@ Com a espera desligada, a cena mostra o texto de aviso **Cena sem captura de ecr
 
 Durante a live, nenhum ficheiro é escrito no disco. A live envia a imagem e o áudio ao Facebook.
 
-Por defeito, a saída é **Live (para o Facebook)**. Se o separador **Transmissão** estiver em **Ficheiro (MP4 no disco)** e clicar em **Iniciar Live**, o programa força **Live** e não grava o MP4; só o botão **Gravar** escreve o ficheiro.
+O botão **Iniciar Live** envia para o Facebook e não grava nenhum ficheiro. O botão **Gravar** guarda um ficheiro **WebM** no disco (não MP4), sem Stream Key nem ligação ao Facebook.
 
-**MP4 apenas com Gravar.** Se clicar em **Iniciar Live**, não aparece nenhum ficheiro MP4; use **Gravar** para criar um MP4.
-
-O MP4 fica completo quando a gravação termina bem. Se a app for fechada à força, o ficheiro do momento pode não abrir.
+O ficheiro WebM fica completo quando a gravação termina bem. Se a app for fechada à força, o ficheiro do momento pode não abrir.
 
 ### Qualidade e codificador
 
@@ -198,9 +196,10 @@ O MP4 fica completo quando a gravação termina bem. Se a app for fechada à for
   - `[LIVE] Codec do painel: video/webm;codecs=h264,opus (H.264, hardware).`
   - Em software: `[LIVE] Codec do painel: video/webm;codecs=vp8,opus (VP8, software). AVISO: Codificador do painel em software (VP8): o CPU sobe e o FFmpeg tem de recodificar o video.` e `[GPU] H.264 por hardware: nao (avc1.640020, 1280x720 a 60 fps, WebCodecs). AVISO: Sem H.264 por hardware: o codificador do painel pode usar software e gastar mais CPU.`
 - O estado da aceleração gráfica vem do Electron (`gpu_compositing`, `2d_canvas`, `rasterization`, `video_decode`, `video_encode`). `ativa` quer dizer composição e canvas 2D ligados; `software` quer dizer os dois desligados; `parcial` é um ligado e outro desligado. O H.264 por hardware é testado com WebCodecs (`prefer-hardware`) para o perfil escolhido. O diagnóstico também fica no ficheiro de log.
-- **Caminho direto (sem canvas)**: quando a cena é só o ecrã (sem webcam, sem overlay PNG, sem overlays da galeria, sem banner de alerta ativo ou automático e sem cena de espera) e a captura já tem imagem, o painel entrega a faixa do ecrã diretamente ao MediaRecorder, com o áudio do mixer. Não há canvas nem relógio de quadros. A consola mostra `[CENA] Caminho direto: faixa do ecra no MediaRecorder, sem canvas (1920x1080, audio do mixer).` e o resumo mostra `caminho do painel direto (sem canvas)`. Com webcam, overlays, banner ou cena de espera, o painel usa o canvas e escreve `[CENA] Caminho do painel: canvas (1280x720; webcam)` (o motivo aparece depois do `;`). Vale para a live e para o botão **Gravar**.
+- **Alertas no vídeo**: com **Mostrar alertas no vídeo** ligado (predefinição, no separador **Alertas & API**), a cena passa pelo canvas para o banner do alerta entrar na live, na gravação e na pré-visualização. A consola mostra `[CENA] Caminho do painel: canvas (1280x720; alertas no video)`.
+- **Caminho direto (sem canvas)**: só é usado com **Mostrar alertas no vídeo** desligado e quando a cena é só o ecrã (sem webcam, sem overlay PNG, sem overlays da galeria e sem cena de espera) e a captura já tem imagem. O painel entrega a faixa do ecrã diretamente ao MediaRecorder, com o áudio do mixer. Não há canvas nem relógio de quadros. A consola mostra `[CENA] Caminho direto: faixa do ecra no MediaRecorder, sem canvas (1920x1080, audio do mixer).` e o resumo mostra `caminho do painel direto (sem canvas)`. Com webcam, overlays ou cena de espera, o painel usa o canvas e escreve `[CENA] Caminho do painel: canvas (1280x720; webcam)` (o motivo aparece depois do `;`). Vale para a live e para o botão **Gravar**.
 - No caminho direto, se a captura vier com tamanho diferente do perfil (por exemplo uma janela 1600x900 com perfil 1080p), o FFmpeg recodifica e escala para o tamanho do perfil, com barras pretas se a proporção for diferente (`[LIVE] Video: recodificar (resolucao do painel 1600x900 diferente de 1920x1080)`). Com o mesmo tamanho e H.264, continua a copiar sem recodificar. Se a captura vier maior do que o perfil, o painel usa o canvas para não baixar a qualidade.
-- Um banner de alerta que apareça durante uma live em caminho direto não entra na imagem; a consola avisa `[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas).` Com alertas automáticos da API ligados, o painel mantém o canvas.
+- Com **Mostrar alertas no vídeo** desligado, o banner não entra no vídeo (o aviso fica só na janela do programa, com som e linha `[ALERTA]`). Se ligar a opção durante uma live em caminho direto, a consola avisa `[CENA] Banner de alerta durante o caminho direto: nao aparece na live (sem canvas). Pare a live e ligue "Mostrar alertas no video" antes de iniciar.` Pare a live e inicie outra vez para usar o canvas.
 
 Antes da live, o servidor testa o caminho real do FFmpeg: tamanho, fps, bitrate, som AAC e FLV, com 1,2 s de imagem de teste. Se o codificador escolhido falhar, avisa na consola e usa o seguinte da lista (NVENC, AMF, QSV, por fim CPU libx264). Se o hardware falhar a meio da live, a ligação seguinte escolhe outro codificador. Se o FFmpeg falhar logo no arranque inicial, a app trata a falha como queda: tenta reconectar e a ligação seguinte escolhe outro codificador. A ligação falhada conta no resumo.
 
@@ -286,9 +285,10 @@ O separador abre no cartão **Modo Stream Key (sem Access Token)**. Neste modo n
 6. Em **Som do alerta**, use **Escolher .mp3/.wav**, **Ouvir** e **Repor padrão**.
 7. Marque **Reproduzir som nos alertas**.
 8. Escolha a **Posição no vídeo** e a **Cor da borda do banner**.
-9. Clique em **Testar Alerta (F11)**.
+9. Deixe **Mostrar alertas no vídeo** marcado para o banner entrar na live, na gravação e na pré-visualização. Desmarcado, o alerta fica só na janela do programa (som e linha `[ALERTA]`) e uma cena só de ecrã pode seguir sem canvas.
+10. Clique em **Testar Alerta (F11)**.
 
-**Esperado:** o banner aparece durante 5 segundos e a consola mostra `[ALERTA] ...`. O som toca se **Reproduzir som nos alertas** estiver marcado.
+**Esperado:** o banner aparece no vídeo durante 5 segundos e a consola mostra `[ALERTA] ...`. O som toca se **Reproduzir som nos alertas** estiver marcado. Vários alertas seguidos aparecem um a um, cada um durante 5 segundos.
 
 A linha de estado da API muda entre:
 
@@ -298,6 +298,8 @@ A linha de estado da API muda entre:
 - `API: token inválido ou expirado. ...`
 
 O som e o botão **Testar Alerta (F11)** funcionam nos dois modos.
+
+Com **Mostrar alertas no vídeo** ligado (predefinição), o painel usa o canvas mesmo numa cena só de ecrã. É o que permite o banner entrar na transmissão. Com a opção desligada, uma cena só de ecrã usa o caminho direto sem canvas, mais leve, mas o banner não entra no vídeo.
 
 A monitorização começa com **Iniciar Live** e para com **Parar Live**, e só corre com a API ligada. Com o token e o Live Video ID preenchidos, consulta a Graph API a cada 3 segundos.
 
@@ -333,7 +335,7 @@ Esta opção precisa da API ligada.
 - `[LIVE] Teste do FFmpeg antes da live: h264_nvenc OK em 800 ms.`
 - `[GPU] aceleracao grafica ativa (...); placa: ...` e `[GPU] H.264 por hardware: sim (...; WebCodecs).`
 - `[LIVE] Codec do painel: video/webm;codecs=h264,opus (H.264, hardware).`
-- `[CENA] Caminho direto: faixa do ecra no MediaRecorder, sem canvas (1920x1080, audio do mixer).` — a cena é só o ecrã; não há canvas. Com camadas na cena, aparece `[CENA] Caminho do painel: canvas (...; <motivo>).`
+- `[CENA] Caminho do painel: canvas (1280x720; alertas no video).` — a cena passa pelo canvas para o banner de alerta poder entrar na live. Com **Mostrar alertas no vídeo** desligado e a cena só de ecrã, aparece `[CENA] Caminho direto: faixa do ecra no MediaRecorder, sem canvas (1920x1080, audio do mixer).` Com webcam, overlay ou espera, o motivo no canvas é outro (`webcam`, `overlay`, `overlays da galeria`, `cena de espera`).
 - `[LIVE] Servidor pronto. A enviar para o Facebook sem recodificar o video (copia H.264).` — o painel envia H.264 na resolução e bitrate pedidos e o FFmpeg faz remux (`-c:v copy`).
 - `[LIVE] Video: remux direto (copia H.264, sem recodificar).` — não há descodificação nem codificação de vídeo; só o áudio passa a AAC.
 - Ou, quando não há cópia direta:
@@ -342,6 +344,7 @@ Esta opção precisa da API ligada.
 - `[LIVE] Descodificacao do video: d3d11va (hardware).` — o FFmpeg esta a descodificar o H.264 que vem do painel na placa grafica (so no Windows e so quando o painel usa H.264).
 - `[LIVE] Descodificacao do video: software (<motivo>).` — a descodificacao e feita no CPU. Motivos comuns: `o painel nao usa H.264`, `d3d11va indisponivel: ...`, `d3d11va so existe no Windows`, `d3d11va falhou numa ligacao anterior`.
 - `[LIVE] Transmissao ativa: o FFmpeg esta a enviar o video para o Facebook em RTMPS.`
+- Para confirmar o alerta na live, clique em **Testar Alerta (F11)** com **Mostrar alertas no vídeo** ligado: o banner aparece na imagem durante 5 segundos e a linha `[ALERTA] ...` entra na consola.
 - `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` — o processo do FFmpeg corre com prioridade abaixo do normal; noutros sistemas ou se o Windows recusar, a linha não aparece ou aparece `[LIVE] Nao foi possivel baixar a prioridade do FFmpeg: <motivo>`.
 
 Se o primeiro codificador falhar, aparece `[LIVE] Teste do FFmpeg antes da live: h264_nvenc falhou; usar h264_amf.` (ou o seguinte que funcionar, até `CPU (libx264)`) e a live arranca com esse codificador. A consola mostra também `[LIVE] O codificador escolhido falhou. Usei ...`.
@@ -354,11 +357,12 @@ O preview do Live Producer deve mostrar a cena alguns segundos depois. A chave a
 
 Ao parar, a app mostra o resumo da live na consola e no rodapé: duração, fps da captura, fps real do envio, bitrate médio, quedas de imagem, quadros desenhados, quadros enviados, codec do painel com o diagnóstico de GPU e do codificador, caminho do painel (direto ou canvas), ligações sem recodificar, ligações recodificadas e código de saída do FFmpeg. As imagens repetidas só aparecem quando alguma ligação foi recodificada: no remux (`-c:v copy`) a cópia não repete imagens e essa parte não aparece no resumo. O resumo soma **todas as ligações** ao FFmpeg, incluindo reconexões: o fps de envio é a média pesada pelo tempo de cada ligação. As imagens repetidas e o total de frames contam apenas as ligações recodificadas.
 
-- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 3016, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel direto (sem canvas), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 0. FFmpeg: codigo 0`
-- Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 4360, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel direto (sem canvas), aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
-- Em software: `... codec do painel video/webm;codecs=vp8,opus (VP8, software), caminho do painel direto (sem canvas), aceleracao grafica ativa, H.264 por hardware nao, AVISO: codificador do painel em software (VP8); H.264 sem hardware - veja a consola, ...` (o `AVISO` lista o que está em software e só aparece quando há algo a avisar).
+- `[LIVE] Resumo: 12 min 34 s, captura 59.8 fps, fonte 1920x1080 a 60 fps, envio 60.0 fps, 3420 kbps, 12 quedas de imagem, quadros desenhados 45100, quadros enviados 45100, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel canvas, aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 0. FFmpeg: codigo 0`
+- Com webcam e reconexões: `[LIVE] Resumo: 18 min 10 s, captura 59.7 fps, fonte 1920x1080 a 60 fps, webcam 640x360 a 30 fps, envio 59.9 fps, 3410 kbps, 15 quedas de imagem, quadros desenhados 65073, quadros enviados 65073, codec do painel video/webm;codecs=h264,opus (H.264, hardware), caminho do painel canvas, aceleracao grafica ativa, H.264 por hardware sim, ligacoes sem recodificar 1, ligacoes recodificadas 1 (h264_nvenc), FFmpeg repetiu 70 imagens (0.1%), ligacoes 2 (1 reconexao, 1 falha). FFmpeg: codigo 0`
+- Em software: `... codec do painel video/webm;codecs=vp8,opus (VP8, software), caminho do painel canvas, aceleracao grafica ativa, H.264 por hardware nao, AVISO: codificador do painel em software (VP8); H.264 sem hardware - veja a consola, ...` (o `AVISO` lista o que está em software e só aparece quando há algo a avisar).
+- Com **Mostrar alertas no vídeo** desligado e a cena só de ecrã, o resumo mostra `caminho do painel direto (sem canvas)`.
 - `codec do painel` é o formato real que o painel entrega ao servidor, com a classificação entre parênteses: `(H.264, hardware)` é o melhor caso; o FFmpeg pode copiar o vídeo sem recodificar. `(VP8, software)`, `(VP9, software)` ou `(H.264, software)` quer dizer codificação no CPU: o CPU sobe e o FFmpeg tem de recodificar sempre. `hardware indeterminado` aparece quando o WebCodecs não deu resposta.
-- `caminho do painel direto (sem canvas)` quer dizer que a faixa do ecrã foi gravada diretamente no MediaRecorder; `caminho do painel canvas` quer dizer que a cena passou pelo canvas (webcam, overlay, banner, espera, captura maior do que o perfil ou alertas automáticos ligados).
+- `caminho do painel canvas` quer dizer que a cena passou pelo canvas (webcam, overlay, alertas no vídeo — que é a predefinição —, espera ou captura maior do que o perfil). `caminho do painel direto (sem canvas)` só aparece com **Mostrar alertas no vídeo** desligado e uma cena só de ecrã: a faixa do ecrã foi gravada diretamente no MediaRecorder.
 - `aceleracao grafica` é o estado do Chromium: `ativa` (composição e canvas 2D na placa gráfica), `software` (os dois no CPU), `parcial` ou `desconhecida` (sem dados do Electron).
 - `H.264 por hardware` é o resultado do teste WebCodecs `prefer-hardware` para o perfil: `sim`, `nao` ou `indeterminado`.
 - Quando o codificador do painel está em software, ou a aceleração gráfica está em software/parcial, ou não há H.264 por hardware, o resumo mostra `AVISO: ... - veja a consola`. O detalhe está nas linhas `[GPU]` e `[LIVE] Codec do painel` no início da live.
@@ -389,8 +393,8 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 **Verificar atualizacoes agora.** O botao **Verificar atualizacoes** no cabecalho pergunta ja, sem esperar o ciclo de 6 horas. O resultado aparece na consola:
 
-- `[UPDATE] Versao nova disponivel: 1.2.61. Clique em Atualizar para instalar.`
-- `[UPDATE] Ja tem a versao mais recente (1.2.61).`
+- `[UPDATE] Versao nova disponivel: 1.2.62. Clique em Atualizar para instalar.`
+- `[UPDATE] Ja tem a versao mais recente (1.2.62).`
 - `[UPDATE] Falha ao verificar: <motivo>.`
 - `[UPDATE] So funciona na app instalada. No navegador nao ha atualizacao.`
 
@@ -400,12 +404,12 @@ Cada quadro da cena é entregue uma vez ao codificador do painel, e o resumo só
 
 Ao clicar em **Atualizar**, a consola mostra:
 
-- `[UPDATE] A descarregar a versao 1.2.61...`
-- `[UPDATE] Versao 1.2.61 descarregada.`
-- `[UPDATE] A instalar a versao 1.2.61. A app fecha e volta a abrir sozinha.`
+- `[UPDATE] A descarregar a versao 1.2.62...`
+- `[UPDATE] Versao 1.2.62 descarregada.`
+- `[UPDATE] A instalar a versao 1.2.62. A app fecha e volta a abrir sozinha.`
 - Se falhar: `[UPDATE] Falha ao descarregar: <motivo>.`
 
-O instalador e o zip incluem `resources\app-update.yml`, o ficheiro que o electron-updater le no download. Instalacoes anteriores à 1.2.60 (por exemplo a 1.2.47) nao o tem: o botao Atualizar mostra `[UPDATE] Falha ao descarregar: ENOENT: no such file or directory, open '...\resources\app-update.yml'`. Instale a 1.2.61 (ou a 1.2.60) uma vez por cima (Setup.exe ou zip); a partir daí as atualizações automáticas funcionam.
+O instalador e o zip incluem `resources\app-update.yml`, o ficheiro que o electron-updater le no download. Instalacoes anteriores à 1.2.60 (por exemplo a 1.2.47) nao o tem: o botao Atualizar mostra `[UPDATE] Falha ao descarregar: ENOENT: no such file or directory, open '...\resources\app-update.yml'`. Instale a 1.2.62 (ou a 1.2.60) uma vez por cima (Setup.exe ou zip); a partir daí as atualizações automáticas funcionam.
 
 Com o repositorio publico, a verificacao e o download funcionam sem token. Se ficar um token guardado de quando o repositorio era privado, a app ignora-o e usa o feed publico.
 
@@ -546,20 +550,21 @@ Notas:
 5. **Testar tudo (10 s)** termina com `Tudo pronto: ...`.
 6. **Gravar** cria um `.webm` que abre no VLC.
 7. **F10** muda o rodapé entre **MIC: ATIVO** e **MIC: MUTADO**.
-8. **F11** mostra o banner e toca o som, se estiver ligado.
+8. **F11** mostra o banner no vídeo (com **Mostrar alertas no vídeo** ligado) e na janela do programa, e toca o som se estiver ligado.
 9. **Guardar config** e **Recarregar** mantêm os valores, incluindo os overlays da galeria.
 10. O separador **Alertas & API** abre no cartão **Modo Stream Key (sem Access Token)**. **Ligar API do Facebook** mostra o campo do token e **Desligar API do Facebook** volta ao modo Stream Key.
 11. **Iniciar Live** mostra **● EM DIRETO** e o preview do Facebook recebe a cena com os overlays.
 12. **Parar Live** volta a **● PARADO**.
 13. O log e o resumo mostram a aceleração gráfica, o H.264 por hardware e o codec real do painel, com `AVISO` quando é software.
-14. Com a cena só de ecrã, a consola mostra `[CENA] Caminho direto: ...`, o resumo mostra `caminho do painel direto (sem canvas)`; com webcam, overlay, banner ou espera, mostra `[CENA] Caminho do painel: canvas (...)`.
+14. Com **Mostrar alertas no vídeo** ligado (predefinição), a consola mostra `[CENA] Caminho do painel: canvas (...; alertas no video)` e o resumo mostra `caminho do painel canvas`. Com a opção desligada e a cena só de ecrã, a consola mostra `[CENA] Caminho direto: ...` e o resumo mostra `caminho do painel direto (sem canvas)`; com webcam, overlay ou espera, mostra `[CENA] Caminho do painel: canvas (...)`
 15. Durante a live ou a gravação, `powercfg /requests` (terminal de administrador) mostra um pedido `DISPLAY` do processo da app; depois de parar, o pedido desaparece. No ficheiro de log aparecem `[MAIN] [ENERGIA] Bloqueio ativo: ...` e `[MAIN] [ENERGIA] Bloqueio parado.`
 16. Durante a live no Windows, a consola mostra `[LIVE] FFmpeg com prioridade Below Normal no Windows (nao rouba CPU ao jogo).` e `Get-Process ffmpeg | Select-Object PriorityClass` (PowerShell) mostra `BelowNormal`. Depois de parar a live, o processo `ffmpeg` termina.
 17. O resumo no fim mostra `CPU painel`, `CPU GPU` e `CPU FFmpeg`. Durante a live, o Gestor de Tarefas nao mostra um `WMIC.exe` nem um `powershell.exe` novo a cada segundo: no maximo um `powershell.exe` enquanto a medicao corre, e nenhum depois de parar.
 18. No arranque e numa reconexão, a consola nao mostra `Could not find codec parameters` nem erros de leitura do `pipe:0`. O envio para o Facebook começa mais cedo com a análise curta da entrada.
 19. Depois do primeiro teste de codificador existe `%APPDATA%\react-example\encoder-probes.json`. Numa live seguinte (ou depois de fechar e abrir a app), o mesmo codificador e perfil não volta a ser testado: o tempo do teste mostrado é o mesmo do primeiro teste.
 20. Numa ligação recodificada com a fonte a menos fps que o perfil (por exemplo um jogo a 45 fps no perfil 60), o resumo mostra `envio` perto dos 45 fps e `FFmpeg repetiu 0 imagens`; os keyframes continuam a cada 2 s.
-21. A pasta de instalacao tem `resources\app-update.yml` (no zip, `win-unpacked\resources\app-update.yml`). Depois de instalar a 1.2.61 (ou a 1.2.60) por cima de uma versao antiga, o botao Atualizar ja nao mostra o erro `ENOENT ... app-update.yml`.
+21. A pasta de instalacao tem `resources\app-update.yml` (no zip, `win-unpacked\resources\app-update.yml`). Depois de instalar a 1.2.62 (ou a 1.2.60) por cima de uma versao antiga, o botao Atualizar ja nao mostra o erro `ENOENT ... app-update.yml`.
+22. Numa live (ou gravação) com **Mostrar alertas no vídeo** ligado, **F11** mostra o banner na imagem durante 5 segundos. Dois cliques seguidos mostram os dois alertas, um a um.
 
 ## 15. Teste da atualizacao: 1.2.60 por cima da 1.2.47
 
